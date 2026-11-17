@@ -9,18 +9,19 @@ ee12
 [tags]
 security
 
-[depend]
+[depends]
 ee/common-jaspi
 ee12-security
 ee12-auth-config-factory
-
-[lib]
-lib/jetty-ee12-jaspi-${jetty.version}.jar
-lib/ee12-jaspi/@jakarta.authentication:jakarta.authentication-api@
 
 [xml]
 etc/jaspi/jetty-ee12-jaspi-authmoduleconfig.xml
 
 [files]
 basehome:etc/jaspi/jetty-ee12-jaspi-authmoduleconfig.xml|etc/jaspi/jetty-ee12-jaspi-authmoduleconfig.xml
+maven://jakarta.authentication/jakarta.authentication-api/3.1.0/jar|lib/ee12/support/jakarta.authentication.jakarta.authentication-api-3.1.0.jar
+maven://org.eclipse.jetty.ee12/jetty-ee12-jaspi/${jetty.version}/jar|lib/ee12/jetty-ee12-jaspi-${jetty.version}.jar
 
+[lib]
+lib/ee12/jetty-ee12-jaspi-${jetty.version}.jar
+lib/ee12/support/jakarta.authentication.jakarta.authentication-api-3.1.0.jar

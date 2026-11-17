@@ -6,11 +6,18 @@ Enables Annotation scanning for deployed web applications.
 [environment]
 ee10
 
-[depend]
+[depends]
 ee/common-annotations
 ee10-plus
 annotations
 
+[ini]
+ee10.jakarta.annotation.api.version?=@version(jakarta.annotation:jakarta.annotation-api)@
+
+[files]
+maven://jakarta.annotation/jakarta.annotation-api/${ee10.jakarta.annotation.api.version}/jar|lib/ee10/support/jakarta.annotation.jakarta.annotation-api-${ee10.jakarta.annotation.api.version}.jar
+maven://org.eclipse.jetty.ee10/jetty-ee10-annotations/${jetty.version}/jar|lib/ee10/jetty-ee10-annotations-${jetty.version}.jar
+
 [lib]
-lib/jetty-ee10-annotations-${jetty.version}.jar
-lib/ee10-annotations/@jakarta.annotation:jakarta.annotation-api@
+lib/ee10/jetty-ee10-annotations-${jetty.version}.jar
+lib/ee10/support/jakarta.annotation.jakarta.annotation-api-${ee10.jakarta.annotation.api.version}.jar

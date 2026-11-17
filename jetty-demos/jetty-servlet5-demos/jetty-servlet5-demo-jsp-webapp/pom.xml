@@ -39,6 +39,11 @@
           <groupId>jakarta.servlet</groupId>
           <artifactId>jakarta.servlet-api</artifactId>
         </exclusion>
+        <!-- JAXB is not used by jstl-api, it's a bad transitive dependency -->
+        <exclusion>
+          <groupId>jakarta.xml.bind</groupId>
+          <artifactId>jakarta.xml.bind-api</artifactId>
+        </exclusion>
       </exclusions>
     </dependency>
   </dependencies>
@@ -95,6 +100,18 @@
                 <Jetty-Environment>ee11</Jetty-Environment>
               </instructions>
               <manifestLocation>${project.build.outputDirectory}/META-INF-ee11</manifestLocation>
+            </configuration>
+          </execution>
+          <execution>
+            <id>ee12</id>
+            <goals>
+              <goal>manifest</goal>
+            </goals>
+            <configuration>
+              <instructions>
+                <Jetty-Environment>ee12</Jetty-Environment>
+              </instructions>
+              <manifestLocation>${project.build.outputDirectory}/META-INF-ee12</manifestLocation>
             </configuration>
           </execution>
           <execution>
@@ -158,6 +175,22 @@
               </descriptors>
               <archive>
                 <manifestFile>${project.build.outputDirectory}/META-INF-ee11/MANIFEST.MF</manifestFile>
+              </archive>
+              <mergeManifestMode>merge</mergeManifestMode>
+            </configuration>
+          </execution>
+          <execution>
+            <id>ee12-web-bundle-assembly</id>
+            <goals>
+              <goal>single</goal>
+            </goals>
+            <phase>package</phase>
+            <configuration>
+              <descriptors>
+                <descriptor>src/main/assembly/ee12-web-bundle.xml</descriptor>
+              </descriptors>
+              <archive>
+                <manifestFile>${project.build.outputDirectory}/META-INF-ee12/MANIFEST.MF</manifestFile>
               </archive>
               <mergeManifestMode>merge</mergeManifestMode>
             </configuration>
