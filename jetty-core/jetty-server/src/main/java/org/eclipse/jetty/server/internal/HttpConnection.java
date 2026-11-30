@@ -102,6 +102,10 @@ public class HttpConnection extends AbstractMetaDataConnection implements Runnab
     private final DemandContentCallback _demandContentCallback = new DemandContentCallback();
     private final SendCallback _sendCallback = new SendCallback();
     private final AtomicBoolean _handling = new AtomicBoolean(false);
+    private final Object _fillableLock = new Object();
+    private boolean _fillableActive;
+    private boolean _fillableResume;
+    private final Object _requestBufferLock = new Object();
     private final HttpFields.Mutable _headerBuilder;
     private final int _minBufferSpace;
     private volatile RetainableByteBuffer _requestBuffer;
@@ -332,21 +336,27 @@ public class HttpConnection extends AbstractMetaDataConnection implements Runnab
 
     void releaseRequestBuffer()
     {
-        if (LOG.isDebugEnabled())
-            LOG.debug("releasing request buffer {} {}", _requestBuffer, this);
-        RetainableByteBuffer buffer = _requestBuffer;
-        _requestBuffer = null;
-        if (buffer != null)
-            buffer.release();
+        synchronized (_requestBufferLock)
+        {
+            if (LOG.isDebugEnabled())
+                LOG.debug("releasing request buffer {} {}", _requestBuffer, this);
+            RetainableByteBuffer buffer = _requestBuffer;
+            _requestBuffer = null;
+            if (buffer != null)
+                buffer.release();
+        }
     }
 
     private void ensureRequestBuffer()
     {
-        if (_requestBuffer == null)
+        synchronized (_requestBufferLock)
         {
-            _requestBuffer = _bufferPool.acquire(getInputBufferSize(), isUseInputDirectByteBuffers());
-            if (LOG.isDebugEnabled())
-                LOG.debug("request buffer acquired {} {}", _requestBuffer, this);
+            if (_requestBuffer == null)
+            {
+                _requestBuffer = _bufferPool.acquire(getInputBufferSize(), isUseInputDirectByteBuffers());
+                if (LOG.isDebugEnabled())
+                    LOG.debug("request buffer acquired {} {}", _requestBuffer, this);
+            }
         }
     }
 
@@ -358,12 +368,31 @@ public class HttpConnection extends AbstractMetaDataConnection implements Runnab
     @Override
     public void onFillable()
     {
+        synchronized (_fillableLock)
+        {
+            if (_fillableActive)
+            {
+                _fillableResume = true;
+                return;
+            }
+            _fillableActive = true;
+        }
+        runFillable();
+    }
+
+    private void runFillable()
+    {
         if (LOG.isDebugEnabled())
             LOG.debug("onFillable enter {} {} {}", _httpChannel, _requestBuffer, this);
 
         HttpConnection last = setCurrentConnection(this);
         try
         {
+            if (_parser.isTerminated())
+            {
+                releaseRequestBuffer();
+                return;
+            }
             ensureRequestBuffer();
 
             // We must loop until we fill -1 or there is an async pause in handling.
@@ -490,8 +519,54 @@ public class HttpConnection extends AbstractMetaDataConnection implements Runnab
         finally
         {
             setCurrentConnection(last);
+            boolean again;
+            synchronized (_fillableLock)
+            {
+                if (_fillableResume)
+                {
+                    _fillableResume = false;
+                    again = true;
+                }
+                else
+                {
+                    _fillableActive = false;
+                    again = false;
+                }
+            }
             if (LOG.isDebugEnabled())
                 LOG.debug("onFillable exit {} {} {}", _httpChannel, _requestBuffer, this);
+            if (again)
+                scheduleFillableBody(getExecutor());
+        }
+    }
+
+    private void scheduleFillable(Executor executor)
+    {
+        synchronized (_fillableLock)
+        {
+            if (_fillableActive)
+            {
+                _fillableResume = true;
+                return;
+            }
+            _fillableActive = true;
+        }
+        scheduleFillableBody(executor);
+    }
+
+    private void scheduleFillableBody(Executor executor)
+    {
+        Executor worker = executor != null ? executor : getExecutor();
+        try
+        {
+            worker.execute(this::runFillable);
+        }
+        catch (RejectedExecutionException x)
+        {
+            if (LOG.isDebugEnabled())
+                LOG.debug("Rejected fillable execution {}", this, x);
+            getEndPoint().close(x);
+            runFillable();
         }
     }
 
@@ -547,8 +622,9 @@ public class HttpConnection extends AbstractMetaDataConnection implements Runnab
 
             if (filled <= 0)
             {
-                // Keep the buffer if it is retained
-                if (filled < 0 || !_requestBuffer.isRetained())
+                // Keep the buffer if it is retained. A concurrent owner release may already
+                // have detached the field while this fill still held its own retain.
+                if (_requestBuffer != null && (filled < 0 || !_requestBuffer.isRetained()))
                     releaseRequestBuffer();
                 // If fillRequestBuffer() read -1, it may be because of an early EOF;
                 // force the parser check its state again so its handler can generate
@@ -565,7 +641,31 @@ public class HttpConnection extends AbstractMetaDataConnection implements Runnab
     private int fillRequestBuffer(boolean compact)
     {
         int padding = 0;
-        ByteBuffer requestBuffer = _requestBuffer.getByteBuffer();
+        RetainableByteBuffer retained;
+        ByteBuffer requestBuffer;
+        synchronized (_requestBufferLock)
+        {
+            retained = _requestBuffer;
+            if (retained == null)
+            {
+                if (LOG.isDebugEnabled())
+                    LOG.debug("fill skipped, request buffer already released {}", this);
+                _parser.atEOF();
+                return -1;
+            }
+            try
+            {
+                retained.retain();
+            }
+            catch (IllegalStateException x)
+            {
+                if (LOG.isDebugEnabled())
+                    LOG.debug("fill retain failed {}", this, x);
+                _parser.atEOF();
+                return -1;
+            }
+            requestBuffer = retained.getByteBuffer();
+        }
         try
         {
             if (!compact)
@@ -599,6 +699,7 @@ public class HttpConnection extends AbstractMetaDataConnection implements Runnab
         {
             if (!compact && padding > 0)
                 requestBuffer.position(padding);
+            retained.release();
         }
     }
 
@@ -609,6 +710,9 @@ public class HttpConnection extends AbstractMetaDataConnection implements Runnab
 
         if (_parser.isTerminated())
             throw new UncheckedIOException(new IOException("Parser is terminated"));
+
+        if (_requestBuffer == null)
+            return false;
 
         boolean handle = _parser.parseNext(_requestBuffer.getByteBuffer());
 
@@ -1718,21 +1822,14 @@ public class HttpConnection extends AbstractMetaDataConnection implements Runnab
 
         private void resume()
         {
-            try
-            {
-                if (LOG.isDebugEnabled())
-                    LOG.debug("Resuming onFillable() {}", HttpConnection.this);
-                // Dispatch to handle pipelined requests.
-                Request request = _httpChannel.getRequest();
-                Executor executor = request == null ? getExecutor() : request.getComponents().getExecutor();
-                executor.execute(HttpConnection.this);
-            }
-            catch (RejectedExecutionException x)
-            {
-                getEndPoint().close(x);
-                // Resume by running, to release the request buffer.
-                run();
-            }
+            if (LOG.isDebugEnabled())
+                LOG.debug("Resuming onFillable() {}", HttpConnection.this);
+            // Coalesce onto the single onFillable flight. A 414 completion calls
+            // resume while the parsing flight is still active; starting another
+            // flight here is what lets a stale fill outlive releaseRequestBuffer.
+            Request request = _httpChannel.getRequest();
+            Executor executor = request == null ? getExecutor() : request.getComponents().getExecutor();
+            scheduleFillable(executor);
         }
 
         private void abort(Throwable failure)
