@@ -86,6 +86,10 @@ public class HttpConnectionFillRaceTest
         AtomicReference<Throwable> failure = new AtomicReference<>();
         try
         {
+            // A direct new HttpConnection keeps AbstractConnection's 2048 default.
+            // The pool below has separate 4096 and 8192 buckets, so an 8192 acquire
+            // would not be the buffer this connection can recycle.
+            harness.connection.setInputBufferSize(8192);
             Field state = HttpParser.class.getDeclaredField("_state");
             state.setAccessible(true);
             state.set(harness.connection.getParser(), HttpParser.State.CONTENT);
@@ -110,9 +114,12 @@ public class HttpConnectionFillRaceTest
             assertNull(harness.buffer());
             assertEquals(1, original.getRetained());
 
-            RetainableByteBuffer other = harness.pool.acquire(8192, true);
+            int capacity = original.getByteBuffer().capacity();
+            assertEquals(8192, capacity);
+            RetainableByteBuffer other = harness.pool.acquire(capacity, true);
             try
             {
+                assertEquals(capacity, other.getByteBuffer().capacity());
                 assertNotSame(original.getByteBuffer(), other.getByteBuffer());
             }
             finally
@@ -173,7 +180,7 @@ public class HttpConnectionFillRaceTest
             {
                 try
                 {
-                    harness.schedule.invoke(harness.connection, rejecting);
+                    harness.schedule().invoke(harness.connection, rejecting);
                 }
                 catch (Throwable x)
                 {
@@ -190,7 +197,7 @@ public class HttpConnectionFillRaceTest
             assertNull(harness.buffer());
             assertEquals(0, original.getRetained());
 
-            harness.schedule.invoke(harness.connection, rejecting);
+            harness.schedule().invoke(harness.connection, rejecting);
             harness.connection.onFillable();
             assertEquals(1, executions.get());
         }
@@ -248,6 +255,7 @@ public class HttpConnectionFillRaceTest
         HttpConnection connection = new HttpConnection(new HttpConfiguration(), connector, endpoint);
         try
         {
+            connection.setInputBufferSize(8192);
             Method ensure = HttpConnection.class.getDeclaredMethod("ensureRequestBuffer");
             ensure.setAccessible(true);
             ensure.invoke(connection);
@@ -281,6 +289,8 @@ public class HttpConnectionFillRaceTest
             ensure.invoke(connection);
             RetainableByteBuffer victim = (RetainableByteBuffer)bufferField.get(connection);
             ByteBuffer victimBytes = victim.getByteBuffer();
+            assertEquals(8192, original.getByteBuffer().capacity());
+            assertEquals(original.getByteBuffer().capacity(), victimBytes.capacity());
             try
             {
                 victimBytes.limit(200);
@@ -498,7 +508,7 @@ public class HttpConnectionFillRaceTest
         final Server server;
         final HttpConnection connection;
         final Method parse;
-        final Method schedule;
+        Method schedule;
         volatile Runnable onClose;
 
         Harness(boolean blockingParser) throws Exception
@@ -527,8 +537,16 @@ public class HttpConnectionFillRaceTest
                 : new HttpConnection(new HttpConfiguration(), connector, endpoint);
             parse = HttpConnection.class.getDeclaredMethod("parseRequestBuffer");
             parse.setAccessible(true);
-            schedule = HttpConnection.class.getDeclaredMethod("scheduleFillable", Executor.class);
-            schedule.setAccessible(true);
+        }
+
+        Method schedule() throws Exception
+        {
+            if (schedule == null)
+            {
+                schedule = HttpConnection.class.getDeclaredMethod("scheduleFillable", Executor.class);
+                schedule.setAccessible(true);
+            }
+            return schedule;
         }
 
         RetainableByteBuffer buffer() throws Exception
