@@ -1,0 +1,474 @@
+//
+// ========================================================================
+// Copyright (c) 1995 Mort Bay Consulting Pty Ltd and others.
+//
+// This program and the accompanying materials are made available under the
+// terms of the Eclipse Public License v. 2.0 which is available at
+// https://www.eclipse.org/legal/epl-2.0, or the Apache License, Version 2.0
+// which is available at https://www.apache.org/licenses/LICENSE-2.0.
+//
+// SPDX-License-Identifier: EPL-2.0 OR Apache-2.0
+// ========================================================================
+//
+
+package org.eclipse.jetty.server.internal;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.eclipse.jetty.http.HttpCompliance;
+import org.eclipse.jetty.http.HttpParser;
+import org.eclipse.jetty.io.ArrayByteBufferPool;
+import org.eclipse.jetty.io.EndPoint;
+import org.eclipse.jetty.io.RetainableByteBuffer;
+import org.eclipse.jetty.server.Handler;
+import org.eclipse.jetty.server.HttpConfiguration;
+import org.eclipse.jetty.server.Request;
+import org.eclipse.jetty.server.Response;
+import org.eclipse.jetty.server.Server;
+import org.eclipse.jetty.server.ServerConnector;
+import org.eclipse.jetty.util.Callback;
+import org.eclipse.jetty.util.thread.QueuedThreadPool;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+public class HttpConnectionFillRaceTest
+{
+    private static volatile boolean blockParse;
+    private static CountDownLatch parseEntered;
+    private static CountDownLatch parseRelease;
+
+    @Test
+    public void testParseOfMissingBufferReturnsFalse() throws Exception
+    {
+        Harness harness = new Harness(false);
+        try
+        {
+            harness.connection.releaseRequestBuffer();
+            boolean handle = (Boolean)harness.parse.invoke(harness.connection);
+            assertFalse(handle);
+        }
+        finally
+        {
+            harness.stop();
+        }
+    }
+
+    @Test
+    public void testReleaseDuringParseDoesNotRecycleBufferOrThrow() throws Exception
+    {
+        parseEntered = new CountDownLatch(1);
+        parseRelease = new CountDownLatch(1);
+        blockParse = true;
+        Harness harness = new Harness(true);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        try
+        {
+            Field state = HttpParser.class.getDeclaredField("_state");
+            state.setAccessible(true);
+            state.set(harness.connection.getParser(), HttpParser.State.CONTENT);
+
+            Thread parsing = new Thread(() ->
+            {
+                try
+                {
+                    harness.connection.parseAndFillForContent();
+                }
+                catch (Throwable x)
+                {
+                    failure.set(x);
+                }
+            }, "parse-race");
+            parsing.start();
+            assertTrue(parseEntered.await(10, TimeUnit.SECONDS));
+
+            RetainableByteBuffer original = harness.buffer();
+            assertEquals(2, original.getRetained());
+            harness.connection.releaseRequestBuffer();
+            assertNull(harness.buffer());
+            assertEquals(1, original.getRetained());
+
+            RetainableByteBuffer other = harness.pool.acquire(8192, true);
+            try
+            {
+                assertNotSame(original.getByteBuffer(), other.getByteBuffer());
+            }
+            finally
+            {
+                other.release();
+            }
+
+            parseRelease.countDown();
+            parsing.join(10000);
+            assertFalse(parsing.isAlive());
+            assertNull(failure.get());
+            assertEquals(0, original.getRetained());
+        }
+        finally
+        {
+            blockParse = false;
+            if (parseRelease != null)
+                parseRelease.countDown();
+            harness.stop();
+        }
+    }
+
+    @Test
+    public void testExecutorRejectionRunsInlineOnce() throws Exception
+    {
+        Harness harness = new Harness(false);
+        AtomicInteger executions = new AtomicInteger();
+        AtomicInteger closes = new AtomicInteger();
+        try
+        {
+            harness.connection.getParser().close();
+            Method ensure = HttpConnection.class.getDeclaredMethod("ensureRequestBuffer");
+            ensure.setAccessible(true);
+            ensure.invoke(harness.connection);
+            RetainableByteBuffer original = harness.buffer();
+            harness.onClose = () ->
+            {
+                closes.incrementAndGet();
+                try
+                {
+                    Field resume = HttpConnection.class.getDeclaredField("_fillableResume");
+                    resume.setAccessible(true);
+                    resume.set(harness.connection, true);
+                }
+                catch (ReflectiveOperationException x)
+                {
+                    throw new IllegalStateException(x);
+                }
+            };
+
+            Executor rejecting = command ->
+            {
+                executions.incrementAndGet();
+                throw new RejectedExecutionException("test rejection");
+            };
+            AtomicReference<Throwable> failure = new AtomicReference<>();
+            Thread scheduling = new Thread(() ->
+            {
+                try
+                {
+                    harness.schedule.invoke(harness.connection, rejecting);
+                }
+                catch (Throwable x)
+                {
+                    failure.set(x);
+                }
+            }, "rejection-schedule");
+            scheduling.start();
+            scheduling.join(10000);
+            assertFalse(scheduling.isAlive());
+            assertNull(failure.get());
+            assertEquals(1, executions.get());
+            assertEquals(1, closes.get());
+            assertTrue(harness.terminated());
+            assertNull(harness.buffer());
+            assertEquals(0, original.getRetained());
+
+            harness.schedule.invoke(harness.connection, rejecting);
+            harness.connection.onFillable();
+            assertEquals(1, executions.get());
+        }
+        finally
+        {
+            harness.stop();
+        }
+    }
+
+    @Test
+    public void testKeepAlivePipelineBeside414() throws Exception
+    {
+        ConcurrentHashMap<String, AtomicInteger> dispatches = new ConcurrentHashMap<>();
+        ExecutorService async = Executors.newFixedThreadPool(2);
+        QueuedThreadPool threads = new QueuedThreadPool(4);
+        Server server = new Server(threads, null, new ArrayByteBufferPool(0, 4096, 8192, 1));
+        ServerConnector connector = new ServerConnector(server);
+        connector.setPort(0);
+        server.addConnector(connector);
+        server.setHandler(new Handler.Abstract()
+        {
+            @Override
+            public boolean handle(Request request, Response response, Callback callback)
+            {
+                String id = request.getHttpURI().getPath();
+                dispatches.computeIfAbsent(id, ignored -> new AtomicInteger()).incrementAndGet();
+                Runnable complete = () ->
+                {
+                    response.setStatus(200);
+                    response.getHeaders().put("X-Request-Id", id);
+                    response.write(true, ByteBuffer.wrap(id.getBytes(StandardCharsets.US_ASCII)), callback);
+                };
+                if (id.startsWith("/a/"))
+                    async.execute(complete);
+                else
+                    complete.run();
+                return true;
+            }
+        });
+        server.start();
+        AtomicInteger failures = new AtomicInteger();
+        AtomicInteger normal200 = new AtomicInteger();
+        AtomicInteger giant414 = new AtomicInteger();
+        try
+        {
+            int port = connector.getLocalPort();
+            long deadline = System.nanoTime() + 3_000_000_000L;
+            Thread[] workers = new Thread[6];
+            for (int index = 0; index < workers.length; index++)
+            {
+                int worker = index;
+                boolean giant = worker >= 4;
+                workers[worker] = new Thread(() ->
+                {
+                    try
+                    {
+                        if (giant)
+                            giantLoop(port, worker, deadline, failures, giant414);
+                        else
+                            keepAliveLoop(port, worker, deadline, failures, normal200);
+                    }
+                    catch (Throwable x)
+                    {
+                        failures.incrementAndGet();
+                    }
+                }, giant ? "giant-" + worker : "keep-" + worker);
+                workers[worker].start();
+            }
+            for (Thread worker : workers)
+            {
+                worker.join(15000);
+                assertFalse(worker.isAlive());
+            }
+            int duplicates = 0;
+            for (AtomicInteger count : dispatches.values())
+            {
+                if (count.get() != 1)
+                    duplicates++;
+            }
+            assertEquals(0, failures.get());
+            assertEquals(0, duplicates);
+            assertTrue(normal200.get() > 0);
+            assertTrue(giant414.get() > 0);
+        }
+        finally
+        {
+            async.shutdownNow();
+            server.stop();
+        }
+    }
+
+    private static void keepAliveLoop(int port, int worker, long deadline, AtomicInteger failures, AtomicInteger normal200) throws Exception
+    {
+        try (Socket socket = open(port))
+        {
+            OutputStream output = socket.getOutputStream();
+            InputStream input = socket.getInputStream();
+            int sequence = 0;
+            while (System.nanoTime() < deadline && failures.get() == 0)
+            {
+                int batch = 8;
+                StringBuilder wire = new StringBuilder();
+                String[] ids = new String[batch];
+                for (int index = 0; index < batch; index++)
+                {
+                    ids[index] = (index % 2 == 0 ? "/s/" : "/a/") + worker + "-" + sequence++;
+                    wire.append("GET ").append(ids[index]).append(" HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n");
+                }
+                output.write(wire.toString().getBytes(StandardCharsets.US_ASCII));
+                output.flush();
+                for (String id : ids)
+                {
+                    Reply reply = readReply(input);
+                    assertEquals(200, reply.status);
+                    assertEquals(id, reply.body);
+                    normal200.incrementAndGet();
+                }
+            }
+        }
+    }
+
+    private static void giantLoop(int port, int worker, long deadline, AtomicInteger failures, AtomicInteger giant414) throws Exception
+    {
+        int sequence = 0;
+        while (System.nanoTime() < deadline && failures.get() == 0)
+        {
+            try (Socket socket = open(port))
+            {
+                String path = "/g/" + worker + "-" + sequence++ + "-" + "b".repeat(9000);
+                socket.getOutputStream().write(("GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n")
+                    .getBytes(StandardCharsets.US_ASCII));
+                socket.getOutputStream().flush();
+                Reply reply = readReply(socket.getInputStream());
+                assertEquals(414, reply.status);
+                giant414.incrementAndGet();
+            }
+        }
+    }
+
+    private static Socket open(int port) throws Exception
+    {
+        Socket socket = new Socket();
+        socket.connect(new InetSocketAddress("127.0.0.1", port), 5000);
+        socket.setSoTimeout(8000);
+        return socket;
+    }
+
+    private static Reply readReply(InputStream input) throws Exception
+    {
+        ByteArrayOutputStream headerBytes = new ByteArrayOutputStream();
+        int matched = 0;
+        byte[] marker = "\r\n\r\n".getBytes(StandardCharsets.US_ASCII);
+        while (matched < marker.length)
+        {
+            int value = input.read();
+            if (value < 0)
+                throw new IllegalStateException("eof in headers");
+            headerBytes.write(value);
+            matched = value == marker[matched] ? matched + 1 : (value == '\r' ? 1 : 0);
+        }
+        String header = headerBytes.toString(StandardCharsets.ISO_8859_1);
+        String[] lines = header.split("\r\n");
+        Reply reply = new Reply();
+        reply.status = Integer.parseInt(lines[0].split(" ")[1]);
+        int length = 0;
+        for (String line : lines)
+        {
+            if (line.regionMatches(true, 0, "Content-Length:", 0, 15))
+                length = Integer.parseInt(line.substring(15).trim());
+        }
+        reply.body = new String(input.readNBytes(length), StandardCharsets.ISO_8859_1);
+        return reply;
+    }
+
+    private static final class Reply
+    {
+        int status;
+        String body;
+    }
+
+    private static final class Harness
+    {
+        final ArrayByteBufferPool pool;
+        final Server server;
+        final HttpConnection connection;
+        final Method parse;
+        final Method schedule;
+        volatile Runnable onClose;
+
+        Harness(boolean blockingParser) throws Exception
+        {
+            pool = new ArrayByteBufferPool(0, 4096, 8192, 1);
+            server = new Server(new QueuedThreadPool(2), null, pool);
+            ServerConnector connector = new ServerConnector(server);
+            server.addConnector(connector);
+            EndPoint endpoint = (EndPoint)java.lang.reflect.Proxy.newProxyInstance(
+                HttpConnectionFillRaceTest.class.getClassLoader(),
+                new Class<?>[]{EndPoint.class},
+                (proxy, method, methodArgs) ->
+                {
+                    if ("close".equals(method.getName()) && onClose != null)
+                        onClose.run();
+                    if ("getLocalSocketAddress".equals(method.getName()) || "getRemoteSocketAddress".equals(method.getName()))
+                        return new InetSocketAddress("127.0.0.1", 1);
+                    if ("getId".equals(method.getName()))
+                        return "race-test";
+                    if ("toString".equals(method.getName()))
+                        return "RaceTestEndPoint";
+                    return method.getDefaultValue();
+                });
+            connection = blockingParser
+                ? new BlockingConnection(new HttpConfiguration(), connector, endpoint)
+                : new HttpConnection(new HttpConfiguration(), connector, endpoint);
+            parse = HttpConnection.class.getDeclaredMethod("parseRequestBuffer");
+            parse.setAccessible(true);
+            schedule = HttpConnection.class.getDeclaredMethod("scheduleFillable", Executor.class);
+            schedule.setAccessible(true);
+        }
+
+        RetainableByteBuffer buffer() throws Exception
+        {
+            Field field = HttpConnection.class.getDeclaredField("_requestBuffer");
+            field.setAccessible(true);
+            return (RetainableByteBuffer)field.get(connection);
+        }
+
+        boolean terminated() throws Exception
+        {
+            Field field = HttpConnection.class.getDeclaredField("_fillableTerminated");
+            field.setAccessible(true);
+            return field.getBoolean(connection);
+        }
+
+        void stop()
+        {
+            try
+            {
+                server.stop();
+            }
+            catch (Exception ignored)
+            {
+            }
+        }
+    }
+
+    private static final class BlockingConnection extends HttpConnection
+    {
+        BlockingConnection(HttpConfiguration configuration, ServerConnector connector, EndPoint endpoint)
+        {
+            super(configuration, connector, endpoint);
+        }
+
+        @Override
+        protected HttpParser newHttpParser(HttpCompliance compliance)
+        {
+            HttpParser parser = new HttpParser(newRequestHandler(), getHttpConfiguration().getRequestHeaderSize(), compliance)
+            {
+                @Override
+                public boolean parseNext(ByteBuffer buffer)
+                {
+                    if (!blockParse)
+                        return super.parseNext(buffer);
+                    parseEntered.countDown();
+                    try
+                    {
+                        if (!parseRelease.await(10, TimeUnit.SECONDS))
+                            throw new IllegalStateException("parse release timeout");
+                    }
+                    catch (InterruptedException x)
+                    {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException(x);
+                    }
+                    return false;
+                }
+            };
+            parser.setHeaderCacheSize(getHttpConfiguration().getHeaderCacheSize());
+            parser.setHeaderCacheCaseSensitive(getHttpConfiguration().isHeaderCacheCaseSensitive());
+            return parser;
+        }
+    }
+}
