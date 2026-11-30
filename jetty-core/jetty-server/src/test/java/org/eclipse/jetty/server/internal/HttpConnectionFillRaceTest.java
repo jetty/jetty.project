@@ -43,6 +43,7 @@ import org.eclipse.jetty.server.Request;
 import org.eclipse.jetty.server.Response;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
+import org.eclipse.jetty.util.BufferUtil;
 import org.eclipse.jetty.util.Callback;
 import org.eclipse.jetty.util.thread.QueuedThreadPool;
 import org.junit.jupiter.api.Test;
@@ -199,6 +200,114 @@ public class HttpConnectionFillRaceTest
         }
     }
 
+    /**
+     * The stale-fill window: fill has entered the endpoint, the owner releases
+     * the request buffer, another acquire takes the only pooled slot, then the
+     * original fill returns. The in-flight buffer must not be that next buffer,
+     * and flipToFlush must not rewrite the new owner's cursor.
+     */
+    @Test
+    public void testFillReleaseDoesNotHandBufferToNextAcquire() throws Exception
+    {
+        ArrayByteBufferPool pool = new ArrayByteBufferPool(0, 4096, 8192, 1);
+        Server server = new Server(new QueuedThreadPool(2), null, pool);
+        ServerConnector connector = new ServerConnector(server);
+        server.addConnector(connector);
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicReference<Throwable> error = new AtomicReference<>();
+        EndPoint endpoint = (EndPoint)java.lang.reflect.Proxy.newProxyInstance(
+            HttpConnectionFillRaceTest.class.getClassLoader(),
+            new Class<?>[]{EndPoint.class},
+            (proxy, method, methodArgs) ->
+            {
+                if ("fill".equals(method.getName()))
+                {
+                    ByteBuffer buffer = (ByteBuffer)methodArgs[0];
+                    int saved = BufferUtil.flipToFill(buffer);
+                    entered.countDown();
+                    if (!release.await(10, TimeUnit.SECONDS))
+                        throw new IllegalStateException("release timeout");
+                    int wrote = 0;
+                    if (buffer.hasRemaining())
+                    {
+                        buffer.put((byte)'X');
+                        wrote = 1;
+                    }
+                    BufferUtil.flipToFlush(buffer, saved);
+                    return wrote;
+                }
+                if ("getLocalSocketAddress".equals(method.getName()) || "getRemoteSocketAddress".equals(method.getName()))
+                    return new InetSocketAddress("127.0.0.1", 1);
+                if ("getId".equals(method.getName()))
+                    return "ownership-test";
+                if ("toString".equals(method.getName()))
+                    return "OwnershipTestEndPoint";
+                return method.getDefaultValue();
+            });
+        HttpConnection connection = new HttpConnection(new HttpConfiguration(), connector, endpoint);
+        try
+        {
+            Method ensure = HttpConnection.class.getDeclaredMethod("ensureRequestBuffer");
+            ensure.setAccessible(true);
+            ensure.invoke(connection);
+            Field bufferField = HttpConnection.class.getDeclaredField("_requestBuffer");
+            bufferField.setAccessible(true);
+            RetainableByteBuffer original = (RetainableByteBuffer)bufferField.get(connection);
+            assertEquals(1, original.getRetained());
+
+            Method fill = HttpConnection.class.getDeclaredMethod("fillRequestBuffer", boolean.class);
+            fill.setAccessible(true);
+            Thread filling = new Thread(() ->
+            {
+                try
+                {
+                    fill.invoke(connection, true);
+                }
+                catch (Throwable x)
+                {
+                    error.set(x);
+                }
+            }, "ownership-fill");
+            filling.start();
+            assertTrue(entered.await(10, TimeUnit.SECONDS));
+            assertEquals(2, original.getRetained());
+
+            Method releaseBuffer = HttpConnection.class.getDeclaredMethod("releaseRequestBuffer");
+            releaseBuffer.setAccessible(true);
+            releaseBuffer.invoke(connection);
+            assertEquals(1, original.getRetained());
+            assertNull(bufferField.get(connection));
+            ensure.invoke(connection);
+            RetainableByteBuffer victim = (RetainableByteBuffer)bufferField.get(connection);
+            ByteBuffer victimBytes = victim.getByteBuffer();
+            try
+            {
+                victimBytes.limit(200);
+                victimBytes.position(100);
+            }
+            finally
+            {
+                release.countDown();
+            }
+            filling.join(10000);
+            assertFalse(filling.isAlive());
+            assertNull(error.get());
+            assertNotSame(original.getByteBuffer(), victim.getByteBuffer());
+            assertEquals(100, victimBytes.position());
+            assertEquals(200, victimBytes.limit());
+            assertFalse(contains(victimBytes, (byte)'X'));
+
+            releaseBuffer.invoke(connection);
+            int detached = (Integer)fill.invoke(connection, true);
+            assertEquals(-1, detached);
+        }
+        finally
+        {
+            server.stop();
+        }
+    }
+
     @Test
     public void testKeepAlivePipelineBeside414() throws Exception
     {
@@ -335,6 +444,19 @@ public class HttpConnectionFillRaceTest
         socket.connect(new InetSocketAddress("127.0.0.1", port), 5000);
         socket.setSoTimeout(8000);
         return socket;
+    }
+
+    private static boolean contains(ByteBuffer buffer, byte value)
+    {
+        ByteBuffer view = buffer.duplicate();
+        view.position(0);
+        view.limit(view.capacity());
+        while (view.hasRemaining())
+        {
+            if (view.get() == value)
+                return true;
+        }
+        return false;
     }
 
     private static Reply readReply(InputStream input) throws Exception
