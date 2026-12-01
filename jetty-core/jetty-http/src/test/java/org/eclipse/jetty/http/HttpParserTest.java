@@ -1352,6 +1352,30 @@ public class HttpParserTest
     }
 
     @ParameterizedTest
+    @MethodSource("headerNameCases")
+    public void testCaseInsensitiveHeaderName(HttpCompliance compliance, String received, String canonical, String expected)
+    {
+        HttpParser.RequestHandler handler = new Handler();
+        HttpParser parser = new HttpParser(handler, compliance);
+        assertEquals(expected, parser.caseInsensitiveHeader(received, canonical));
+    }
+
+    private static Stream<Arguments> headerNameCases()
+    {
+        HttpCompliance rfc9110CaseSensitive = HttpCompliance.RFC9110.with(
+            "RFC9110_CASE_SENSITIVE_TEST", 
+            HttpCompliance.Violation.CASE_SENSITIVE_FIELD_NAME
+        );
+
+        return Stream.of(
+            Arguments.of(HttpCompliance.RFC9110, "authorization", "Authorization", "Authorization"),
+            Arguments.of(HttpCompliance.RFC9110, "content-type", "Content-Type", "Content-Type"),
+            Arguments.of(rfc9110CaseSensitive, "authorization", "Authorization", "authorization"),
+            Arguments.of(rfc9110CaseSensitive, "content-type", "Content-Type", "content-type")
+        );
+    }
+
+    @ParameterizedTest
     @MethodSource("scenarios")
     public void testSplitHeaderParse(Scenario scenario)
     {

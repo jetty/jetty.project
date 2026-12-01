@@ -402,7 +402,7 @@ public class HttpParser
 
     protected String caseInsensitiveHeader(String orig, String normative)
     {
-        if (CASE_SENSITIVE_FIELD_NAME.isAllowedBy(_complianceMode))
+        if (!CASE_SENSITIVE_FIELD_NAME.isAllowedBy(_complianceMode))
             return normative;
         if (!orig.equals(normative))
             reportComplianceViolation(CASE_SENSITIVE_FIELD_NAME, orig);
