@@ -17,6 +17,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -407,6 +408,219 @@ public class HttpConnectionFillRaceTest
     }
 
     @Test
+    public void testRejectedFillDoesNotRead() throws Exception
+    {
+        AtomicInteger fills = new AtomicInteger();
+        AtomicInteger closes = new AtomicInteger();
+        Server server = new Server(new QueuedThreadPool(2), null, new ArrayByteBufferPool(0, 4096, 8192, 1));
+        ServerConnector connector = new ServerConnector(server);
+        server.addConnector(connector);
+        EndPoint endpoint = endpoint(fills, closes, null);
+        HttpConnection connection = new HttpConnection(new HttpConfiguration(), connector, endpoint);
+        try
+        {
+            connection.setInputBufferSize(8192);
+            Method ensure = HttpConnection.class.getDeclaredMethod("ensureRequestBuffer");
+            ensure.setAccessible(true);
+            ensure.invoke(connection);
+            Field bufferField = HttpConnection.class.getDeclaredField("_requestBuffer");
+            bufferField.setAccessible(true);
+            RetainableByteBuffer original = (RetainableByteBuffer)bufferField.get(connection);
+            Executor rejecting = command ->
+            {
+                throw new RejectedExecutionException("test rejection");
+            };
+            Method schedule = HttpConnection.class.getDeclaredMethod("scheduleFillable", Executor.class);
+            schedule.setAccessible(true);
+            schedule.invoke(connection, rejecting);
+
+            assertEquals(0, fills.get());
+            assertEquals(1, closes.get());
+            assertNull(bufferField.get(connection));
+            assertEquals(0, original.getRetained());
+            schedule.invoke(connection, rejecting);
+            assertEquals(0, fills.get());
+        }
+        finally
+        {
+            server.stop();
+        }
+    }
+
+    @Test
+    public void testRejectionReleasesBufferWhenCloseThrows() throws Exception
+    {
+        AtomicInteger fills = new AtomicInteger();
+        Server server = new Server(new QueuedThreadPool(2), null, new ArrayByteBufferPool(0, 4096, 8192, 1));
+        ServerConnector connector = new ServerConnector(server);
+        server.addConnector(connector);
+        EndPoint endpoint = endpoint(fills, null, new IllegalStateException("close failed"));
+        HttpConnection connection = new HttpConnection(new HttpConfiguration(), connector, endpoint);
+        try
+        {
+            connection.setInputBufferSize(8192);
+            Method ensure = HttpConnection.class.getDeclaredMethod("ensureRequestBuffer");
+            ensure.setAccessible(true);
+            ensure.invoke(connection);
+            Field bufferField = HttpConnection.class.getDeclaredField("_requestBuffer");
+            bufferField.setAccessible(true);
+            RetainableByteBuffer original = (RetainableByteBuffer)bufferField.get(connection);
+            Method schedule = HttpConnection.class.getDeclaredMethod("scheduleFillable", Executor.class);
+            schedule.setAccessible(true);
+            try
+            {
+                schedule.invoke(connection, (Executor)command ->
+                {
+                    throw new RejectedExecutionException("test rejection");
+                });
+                throw new AssertionError("close failure was swallowed");
+            }
+            catch (InvocationTargetException x)
+            {
+                assertTrue(x.getCause() instanceof IllegalStateException);
+            }
+            assertEquals(0, fills.get());
+            assertNull(bufferField.get(connection));
+            assertEquals(0, original.getRetained());
+        }
+        finally
+        {
+            server.stop();
+        }
+    }
+
+    @Test
+    public void testCoalescedResumeUsesTheGivenExecutor() throws Exception
+    {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch leave = new CountDownLatch(1);
+        CountDownLatch followed = new CountDownLatch(1);
+        AtomicInteger fills = new AtomicInteger();
+        AtomicInteger followUps = new AtomicInteger();
+        Server server = new Server(new QueuedThreadPool(2), null, new ArrayByteBufferPool(0, 4096, 8192, 1));
+        ServerConnector connector = new ServerConnector(server);
+        server.addConnector(connector);
+        EndPoint endpoint = (EndPoint)java.lang.reflect.Proxy.newProxyInstance(
+            HttpConnectionFillRaceTest.class.getClassLoader(),
+            new Class<?>[]{EndPoint.class},
+            (proxy, method, methodArgs) ->
+            {
+                if ("fill".equals(method.getName()))
+                {
+                    if (fills.incrementAndGet() == 1)
+                    {
+                        entered.countDown();
+                        if (!leave.await(10, TimeUnit.SECONDS))
+                            throw new IllegalStateException("leave timeout");
+                    }
+                    return -1;
+                }
+                if ("getLocalSocketAddress".equals(method.getName()) || "getRemoteSocketAddress".equals(method.getName()))
+                    return new InetSocketAddress("127.0.0.1", 1);
+                if ("getId".equals(method.getName()))
+                    return "executor-test";
+                if ("toString".equals(method.getName()))
+                    return "ExecutorTestEndPoint";
+                return defaultValue(method);
+            });
+        HttpConnection connection = new HttpConnection(new HttpConfiguration(), connector, endpoint);
+        try
+        {
+            connection.setInputBufferSize(8192);
+            Method ensure = HttpConnection.class.getDeclaredMethod("ensureRequestBuffer");
+            ensure.setAccessible(true);
+            ensure.invoke(connection);
+            Method schedule = HttpConnection.class.getDeclaredMethod("scheduleFillable", Executor.class);
+            schedule.setAccessible(true);
+            Executor first = command ->
+            {
+                Thread flight = new Thread(command, "flight");
+                flight.start();
+            };
+            Executor follow = command ->
+            {
+                followUps.incrementAndGet();
+                try
+                {
+                    command.run();
+                }
+                finally
+                {
+                    followed.countDown();
+                }
+            };
+            schedule.invoke(connection, first);
+            assertTrue(entered.await(10, TimeUnit.SECONDS));
+            schedule.invoke(connection, follow);
+            assertEquals(0, followUps.get());
+            leave.countDown();
+            assertTrue(followed.await(10, TimeUnit.SECONDS));
+            assertEquals(1, followUps.get());
+        }
+        finally
+        {
+            leave.countDown();
+            server.stop();
+        }
+    }
+
+    @Test
+    public void testFillOfReleasedBufferDoesNotSetEof() throws Exception
+    {
+        Server server = new Server(new QueuedThreadPool(2), null, new ArrayByteBufferPool(0, 4096, 8192, 1));
+        ServerConnector connector = new ServerConnector(server);
+        server.addConnector(connector);
+        EndPoint endpoint = endpoint(new AtomicInteger(), new AtomicInteger(), null);
+        HttpConnection connection = new HttpConnection(new HttpConfiguration(), connector, endpoint);
+        try
+        {
+            connection.setInputBufferSize(8192);
+            Method ensure = HttpConnection.class.getDeclaredMethod("ensureRequestBuffer");
+            ensure.setAccessible(true);
+            ensure.invoke(connection);
+            Field bufferField = HttpConnection.class.getDeclaredField("_requestBuffer");
+            bufferField.setAccessible(true);
+            RetainableByteBuffer original = (RetainableByteBuffer)bufferField.get(connection);
+            original.release();
+            Method fill = HttpConnection.class.getDeclaredMethod("fillRequestBuffer", boolean.class);
+            fill.setAccessible(true);
+            int filled = (Integer)fill.invoke(connection, true);
+            assertEquals(0, filled);
+            assertNull(bufferField.get(connection));
+            assertFalse(connection.getParser().isAtEOF());
+        }
+        finally
+        {
+            server.stop();
+        }
+    }
+
+    @Test
+    public void testUpgradeCopiesUnconsumedBytes() throws Exception
+    {
+        Server server = new Server(new QueuedThreadPool(2), null, new ArrayByteBufferPool(0, 4096, 8192, 1));
+        ServerConnector connector = new ServerConnector(server);
+        server.addConnector(connector);
+        EndPoint endpoint = endpoint(new AtomicInteger(), new AtomicInteger(), null);
+        HttpConnection connection = new HttpConnection(new HttpConfiguration(), connector, endpoint);
+        try
+        {
+            connection.setInputBufferSize(8192);
+            byte[] bytes = "ABC".getBytes(StandardCharsets.US_ASCII);
+            connection.onUpgradeTo(ByteBuffer.wrap(bytes));
+            ByteBuffer unconsumed = connection.onUpgradeFrom();
+            assertEquals(3, unconsumed.remaining());
+            byte[] copied = new byte[3];
+            unconsumed.get(copied);
+            assertEquals("ABC", new String(copied, StandardCharsets.US_ASCII));
+        }
+        finally
+        {
+            server.stop();
+        }
+    }
+
+    @Test
     public void testSyncKeepAliveTwoBatches() throws Exception
     {
         Server server = new Server(new QueuedThreadPool(4), null, new ArrayByteBufferPool(0, 4096, 8192, 1));
@@ -590,6 +804,37 @@ public class HttpConnectionFillRaceTest
         socket.connect(new InetSocketAddress("127.0.0.1", port), 5000);
         socket.setSoTimeout(8000);
         return socket;
+    }
+
+    private static EndPoint endpoint(AtomicInteger fills, AtomicInteger closes, RuntimeException closeFailure)
+    {
+        return (EndPoint)java.lang.reflect.Proxy.newProxyInstance(
+            HttpConnectionFillRaceTest.class.getClassLoader(),
+            new Class<?>[]{EndPoint.class},
+            (proxy, method, methodArgs) ->
+            {
+                if ("fill".equals(method.getName()))
+                {
+                    if (fills != null)
+                        fills.incrementAndGet();
+                    return 0;
+                }
+                if ("close".equals(method.getName()))
+                {
+                    if (closes != null)
+                        closes.incrementAndGet();
+                    if (closeFailure != null)
+                        throw closeFailure;
+                    return null;
+                }
+                if ("getLocalSocketAddress".equals(method.getName()) || "getRemoteSocketAddress".equals(method.getName()))
+                    return new InetSocketAddress("127.0.0.1", 1);
+                if ("getId".equals(method.getName()))
+                    return "direct-test";
+                if ("toString".equals(method.getName()))
+                    return "DirectTestEndPoint";
+                return defaultValue(method);
+            });
     }
 
     private static Object defaultValue(Method method)
