@@ -1282,14 +1282,18 @@ public class HttpParser
                 if (addToFieldCache)
                 {
                     if (_field == null)
-                        _field = newHttpField(_header, caseInsensitiveHeader(_headerString, _header.asString()), _valueString);
+                        _field = newHttpField(
+                            _header, 
+                            _header == null ? _headerString : caseInsensitiveHeader(_headerString, _header.asString()), 
+                            _valueString
+                        );
 
                     _fieldCache.add(_field);
                 }
             }
             if (LOG.isDebugEnabled())
                 LOG.debug("parsedHeader({}) header={}, headerString=[{}], valueString=[{}]", _field, _header, _headerString, _valueString);
-            _handler.parsedHeader(_field != null ? _field : newHttpField(_header, _headerString, _valueString));
+            _handler.parsedHeader(_field != null ? _field : newParsedField());
         }
 
         _headerString = _valueString = null;
@@ -1301,11 +1305,17 @@ public class HttpParser
     {
         // handler last header if any.  Delayed to here just in case there was a continuation line (above)
         if (_headerString != null || _valueString != null)
-            _handler.parsedTrailer(_field != null ? _field : newHttpField(_header, _headerString, _valueString));
+            _handler.parsedTrailer(_field != null ? _field : newParsedField());
 
         _headerString = _valueString = null;
         _header = null;
         _field = null;
+    }
+
+    private HttpField newParsedField()
+    {
+        String headerName = _header == null ? _headerString : caseInsensitiveHeader(_headerString, _header.asString());
+        return newHttpField(_header, headerName, _valueString);
     }
 
     private long convertContentLength(String valueString)

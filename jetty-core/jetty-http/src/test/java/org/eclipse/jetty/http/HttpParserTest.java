@@ -1300,6 +1300,7 @@ public class HttpParserTest
             GET / http/1.0\r
             HOST: localhost\r
             cOnNeCtIoN: ClOsE\r
+            content-language:en\r
             \r
             """);
         HttpParser.RequestHandler handler = new Handler();
@@ -1314,7 +1315,9 @@ public class HttpParserTest
         assertEquals("localhost", _val[0]);
         assertEquals("Connection", _hdr[1]);
         assertEquals("close", _val[1]);
-        assertEquals(1, _headers);
+        assertEquals("Content-Language", _hdr[2]);
+        assertEquals("en", _val[2]);
+        assertEquals(2, _headers);
 
         List<String> expectedEvents = List.of();
         assertComplianceViolationEvents(expectedEvents);
@@ -1387,6 +1390,9 @@ public class HttpParserTest
                 "Header3: 3" + scenario.eol +
                 "Header4:value4" + scenario.eol +
                 "Server5: notServer" + scenario.eol +
+                "authorization: example" + scenario.eol +
+                "Content-type: application/json" + scenario.eol +
+                "X-CUSTOM-header: custom header" + scenario.eol +
                 scenario.eol +
                 "ZZZZ");
         buffer.position(2);
@@ -1432,7 +1438,13 @@ public class HttpParserTest
             assertEquals("value4", _val[4]);
             assertEquals("Server5", _hdr[5]);
             assertEquals("notServer", _val[5]);
-            assertEquals(5, _headers);
+            assertEquals("Authorization", _hdr[6]);
+            assertEquals("example", _val[6]);
+            assertEquals("Content-Type", _hdr[7]);
+            assertEquals("application/json", _val[7]);
+            assertEquals("X-CUSTOM-header", _hdr[8]);
+            assertEquals("custom header", _val[8]);
+            assertEquals(8, _headers);
         }
     }
 
@@ -1566,6 +1578,7 @@ public class HttpParserTest
                 "ABCDEFGHIJKLMNOPQRSTUVWXYZ" + scenario.eolChunk +
                 "0" + scenario.eolChunk +
                 "Trailer: value" + scenario.eolChunk +
+                "x-forwarded-For: https://example.com/" + scenario.eolChunk +
                 scenario.eolChunk);
         HttpParser.RequestHandler handler = new Handler();
         HttpParser parser = new HttpParser(handler, scenario.compliance);
@@ -1588,10 +1601,13 @@ public class HttpParserTest
         assertEquals("Header1", _hdr[0]);
         assertEquals("value1", _val[0]);
         assertEquals("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ", _content);
-        assertEquals(1, _trailers.size());
+        assertEquals(2, _trailers.size());
         HttpField trailer1 = _trailers.get(0);
         assertEquals("Trailer", trailer1.getName());
         assertEquals("value", trailer1.getValue());
+        HttpField trailer2 = _trailers.get(1);
+        assertEquals("X-Forwarded-For", trailer2.getName());
+        assertEquals("https://example.com/", trailer2.getValue());
 
         assertTrue(_headerCompleted);
         assertTrue(_messageCompleted);
