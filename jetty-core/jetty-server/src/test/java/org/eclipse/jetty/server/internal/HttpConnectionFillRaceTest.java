@@ -212,6 +212,10 @@ public class HttpConnectionFillRaceTest
      * the request buffer, another acquire takes the only pooled slot, then the
      * original fill returns. The in-flight buffer must not be that next buffer,
      * and flipToFlush must not rewrite the new owner's cursor.
+     * <p>
+     * The pool is {@code new ArrayByteBufferPool(0, 4096, 8192, 1)}. That one
+     * slot per bucket is the test fixture. {@code new ArrayByteBufferPool()}
+     * keeps {@link Integer#MAX_VALUE} entries per bucket.
      */
     @Test
     public void testFillReleaseDoesNotHandBufferToNextAcquire() throws Exception
@@ -248,9 +252,9 @@ public class HttpConnectionFillRaceTest
                     return new InetSocketAddress("127.0.0.1", 1);
                 if ("getId".equals(method.getName()))
                     return "ownership-test";
-                if ("toString".equals(method.getName()))
-                    return "OwnershipTestEndPoint";
-                return method.getDefaultValue();
+                    if ("toString".equals(method.getName()))
+                        return "OwnershipTestEndPoint";
+                    return defaultValue(method);
             });
         HttpConnection connection = new HttpConnection(new HttpConfiguration(), connector, endpoint);
         try
@@ -310,7 +314,139 @@ public class HttpConnectionFillRaceTest
 
             releaseBuffer.invoke(connection);
             int detached = (Integer)fill.invoke(connection, true);
-            assertEquals(-1, detached);
+            assertEquals(0, detached);
+            assertFalse(connection.getParser().isAtEOF());
+        }
+        finally
+        {
+            server.stop();
+        }
+    }
+
+    @Test
+    public void testContentFillDoesNotReleaseAReplacementBuffer() throws Exception
+    {
+        ArrayByteBufferPool pool = new ArrayByteBufferPool(0, 4096, 8192, 1);
+        Server server = new Server(new QueuedThreadPool(2), null, pool);
+        ServerConnector connector = new ServerConnector(server);
+        server.addConnector(connector);
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicReference<Throwable> error = new AtomicReference<>();
+        EndPoint endpoint = (EndPoint)java.lang.reflect.Proxy.newProxyInstance(
+            HttpConnectionFillRaceTest.class.getClassLoader(),
+            new Class<?>[]{EndPoint.class},
+            (proxy, method, methodArgs) ->
+            {
+                if ("fill".equals(method.getName()))
+                {
+                    entered.countDown();
+                    if (!release.await(10, TimeUnit.SECONDS))
+                        throw new IllegalStateException("release timeout");
+                    return 0;
+                }
+                if ("getLocalSocketAddress".equals(method.getName()) || "getRemoteSocketAddress".equals(method.getName()))
+                    return new InetSocketAddress("127.0.0.1", 1);
+                if ("getId".equals(method.getName()))
+                    return "content-fill";
+                if ("toString".equals(method.getName()))
+                    return "ContentFillEndPoint";
+                return defaultValue(method);
+            });
+        HttpConnection connection = new HttpConnection(new HttpConfiguration(), connector, endpoint);
+        try
+        {
+            connection.setInputBufferSize(8192);
+            Method ensure = HttpConnection.class.getDeclaredMethod("ensureRequestBuffer");
+            ensure.setAccessible(true);
+            ensure.invoke(connection);
+            Field state = HttpParser.class.getDeclaredField("_state");
+            state.setAccessible(true);
+            state.set(connection.getParser(), HttpParser.State.CONTENT);
+            Field bufferField = HttpConnection.class.getDeclaredField("_requestBuffer");
+            bufferField.setAccessible(true);
+            RetainableByteBuffer original = (RetainableByteBuffer)bufferField.get(connection);
+
+            Thread filling = new Thread(() ->
+            {
+                try
+                {
+                    connection.parseAndFillForContent();
+                }
+                catch (Throwable x)
+                {
+                    error.set(x);
+                }
+            }, "content-fill");
+            filling.start();
+            assertTrue(entered.await(10, TimeUnit.SECONDS));
+
+            Method releaseBuffer = HttpConnection.class.getDeclaredMethod("releaseRequestBuffer");
+            releaseBuffer.setAccessible(true);
+            releaseBuffer.invoke(connection);
+            ensure.invoke(connection);
+            RetainableByteBuffer replacement = (RetainableByteBuffer)bufferField.get(connection);
+            ByteBuffer replacementBytes = replacement.getByteBuffer();
+            replacementBytes.limit(200);
+            replacementBytes.position(100);
+            release.countDown();
+            filling.join(10000);
+            assertFalse(filling.isAlive());
+            assertNull(error.get());
+            assertNotSame(original.getByteBuffer(), replacement.getByteBuffer());
+            assertEquals(replacement, bufferField.get(connection));
+            assertEquals(1, replacement.getRetained());
+            assertEquals(100, replacementBytes.position());
+            assertEquals(200, replacementBytes.limit());
+        }
+        finally
+        {
+            release.countDown();
+            server.stop();
+        }
+    }
+
+    @Test
+    public void testSyncKeepAliveTwoBatches() throws Exception
+    {
+        Server server = new Server(new QueuedThreadPool(4), null, new ArrayByteBufferPool(0, 4096, 8192, 1));
+        ServerConnector connector = new ServerConnector(server);
+        connector.setPort(0);
+        server.addConnector(connector);
+        server.setHandler(new Handler.Abstract()
+        {
+            @Override
+            public boolean handle(Request request, Response response, Callback callback)
+            {
+                String id = request.getHttpURI().getPath();
+                response.setStatus(200);
+                response.write(true, ByteBuffer.wrap(id.getBytes(StandardCharsets.US_ASCII)), callback);
+                return true;
+            }
+        });
+        server.start();
+        try (Socket socket = open(connector.getLocalPort()))
+        {
+            OutputStream output = socket.getOutputStream();
+            InputStream input = socket.getInputStream();
+            for (int batch = 0; batch < 2; batch++)
+            {
+                StringBuilder wire = new StringBuilder();
+                String[] ids = new String[4];
+                for (int index = 0; index < ids.length; index++)
+                {
+                    ids[index] = "/s/" + batch + "-" + index;
+                    wire.append("GET ").append(ids[index]).append(" HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n");
+                }
+                output.write(wire.toString().getBytes(StandardCharsets.US_ASCII));
+                output.flush();
+                for (String id : ids)
+                {
+                    Reply reply = readReply(input);
+                    assertEquals(200, reply.status);
+                    assertEquals(id, reply.body);
+                }
+            }
         }
         finally
         {
@@ -456,6 +592,28 @@ public class HttpConnectionFillRaceTest
         return socket;
     }
 
+    private static Object defaultValue(Method method)
+    {
+        Class<?> type = method.getReturnType();
+        if (type == boolean.class)
+            return false;
+        if (type == byte.class)
+            return (byte)0;
+        if (type == short.class)
+            return (short)0;
+        if (type == char.class)
+            return (char)0;
+        if (type == int.class)
+            return 0;
+        if (type == long.class)
+            return 0L;
+        if (type == float.class)
+            return 0F;
+        if (type == double.class)
+            return 0D;
+        return null;
+    }
+
     private static boolean contains(ByteBuffer buffer, byte value)
     {
         ByteBuffer view = buffer.duplicate();
@@ -530,7 +688,7 @@ public class HttpConnectionFillRaceTest
                         return "race-test";
                     if ("toString".equals(method.getName()))
                         return "RaceTestEndPoint";
-                    return method.getDefaultValue();
+                    return defaultValue(method);
                 });
             connection = blockingParser
                 ? new BlockingConnection(new HttpConfiguration(), connector, endpoint)
