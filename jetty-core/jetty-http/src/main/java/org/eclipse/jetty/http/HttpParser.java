@@ -1470,20 +1470,20 @@ public class HttpParser
                                     String n = cachedField.getName();
                                     String v = cachedField.getValue();
 
+                                    if (CASE_SENSITIVE_FIELD_NAME.isAllowedBy(_complianceMode))
+                                    {
+                                        // Have to get the fields exactly from the buffer to match case
+                                        String en = BufferUtil.toString(buffer, buffer.position() - 1, n.length(), StandardCharsets.US_ASCII);
+                                        if (!n.equals(en))
+                                        {
+                                            reportComplianceViolation(CASE_SENSITIVE_FIELD_NAME, en);
+                                            n = en;
+                                            cachedField = newHttpField(cachedField.getHeader(), n, v);
+                                        }
+                                    }
+
                                     if (!Objects.equals(v, UNMATCHED_VALUE))
                                     {
-                                        if (CASE_SENSITIVE_FIELD_NAME.isAllowedBy(_complianceMode))
-                                        {
-                                            // Have to get the fields exactly from the buffer to match case
-                                            String en = BufferUtil.toString(buffer, buffer.position() - 1, n.length(), StandardCharsets.US_ASCII);
-                                            if (!n.equals(en))
-                                            {
-                                                reportComplianceViolation(CASE_SENSITIVE_FIELD_NAME, en);
-                                                n = en;
-                                                cachedField = newHttpField(cachedField.getHeader(), n, v);
-                                            }
-                                        }
-
                                         if (isHeaderCacheCaseSensitive())
                                         {
                                             String ev = BufferUtil.toString(buffer, buffer.position() + n.length() + 1, v.length(), StandardCharsets.ISO_8859_1);

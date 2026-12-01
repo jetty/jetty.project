@@ -1330,6 +1330,7 @@ public class HttpParserTest
             GET / http/1.0\r
             HOST: localhost\r
             cOnNeCtIoN: ClOsE\r
+            content-language:en\r
             \r
             """);
         HttpParser.RequestHandler handler = new Handler();
@@ -1344,9 +1345,12 @@ public class HttpParserTest
         assertEquals("localhost", _val[0]);
         assertEquals("cOnNeCtIoN", _hdr[1]);
         assertEquals("ClOsE", _val[1]);
-        assertEquals(1, _headers);
+        assertEquals("content-language", _hdr[2]);
+        assertEquals("en", _val[2]);
+        assertEquals(2, _headers);
 
         List<String> expectedEvents = List.of(
+            "HttpCompliance.CASE_SENSITIVE_FIELD_NAME (allowed)",
             "HttpCompliance.CASE_SENSITIVE_FIELD_NAME (allowed)",
             "HttpCompliance.CASE_SENSITIVE_FIELD_NAME (allowed)"
         );
