@@ -358,6 +358,16 @@ public abstract class SslContextFactory extends ContainerLifeCycle implements Du
                             LOG.info("x509={} for {}", new X509(alias, x509C), this);
                         }
                     }
+
+                    // The KeyStore may be dynamic, so the entry may be added later.
+                    String certAlias = getCertAlias();
+                    if (certAlias != null)
+                    {
+                        if (!keyStore.containsAlias(certAlias))
+                            LOG.warn("No KeyStore entry for certAlias {} in {}", certAlias, this);
+                        else if (!keyStore.isKeyEntry(certAlias))
+                            LOG.warn("No private key for certAlias {} in {}", certAlias, this);
+                    }
                 }
 
                 // Instantiate key and trust managers
