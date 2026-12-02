@@ -1,3 +1,10 @@
+12.0.42 - 29 November 2026
+ + 15657 HTTP/2: closed tunnel streams aren't deregistered from the session
+ + 16014 ServletChannelState.completed() can close the output of the next request on a recycled HTTP/2 channel
+ + 16048 HTTP/2 stream idle timeout answers a request still queued for a thread with 500 instead of 503
+ + 16090 ProxyConnectionFactory: PROXY v2 header larger than the input buffer hangs the connection; setMaxProxyHeader() above ~4 KB has no effect
+ + 16092 AdaptiveExecutionStrategy unable to produce due to NPE
+
 12.0.41 - 06 November 2026
  + 15883 Review EE10+ `DefaultServlet`'s 405 Method Not Allowed response when POST method is used
  + 15929 SessionHandler.SessionRequest.getSession(true) returns null after the session was invalidated in the same request
