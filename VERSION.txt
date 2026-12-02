@@ -1,4 +1,18 @@
-jetty-12.1.16-SNAPSHOT
+12.1.16 - 27 November 2026
+ + 577 Question: AbstractProxyServlet onServerResponseHeaders addHeader rather than setHeader
+ + 15657 HTTP/2: closed tunnel streams aren't deregistered from the session
+ + 15895 ResourceHandler eagerly consumes OPTIONS requests starting in release 12.1 (@kalayciburak)
+ + 16014 ServletChannelState.completed() can close the output of the next request on a recycled HTTP/2 channel
+ + 16048 HTTP/2 stream idle timeout answers a request still queued for a thread with 500 instead of 503
+ + 16065 ZstandardEncoderSink allocates a 3.5 MiB native zstd context for each response, whatever the response size
+ + 16069 ZstandardCompression starts one Cleaner thread per instance, and every HttpClient.start() creates a new instance: Cleaner threads pile up until GC
+ + 16090 ProxyConnectionFactory: PROXY v2 header larger than the input buffer hangs the connection; setMaxProxyHeader() above ~4 KB has no effect
+ + 16092 AdaptiveExecutionStrategy unable to produce due to NPE
+ + 16095 FastCGI client: response never completes when END_REQUEST arrives in a separate TCP segment (regression in 12.1)
+ + 16137 Use consistent behavior for unexpected extra response bytes in HttpClient
+ + 16183 Remove CompressionConfig TODOs
+ + 16209 Upgrade Quiche to version 0.30.1
+ + 16212 ZstandardEncoderSink sends EndDirective.END only once: a body that is a multiple of 128 KiB gets a zstd frame with no end ("Truncated source")
 
 12.1.15 - 05 November 2026
  + 14127 Jetty Core webapps not deployed when directory contains dots (@sharanggupta)
