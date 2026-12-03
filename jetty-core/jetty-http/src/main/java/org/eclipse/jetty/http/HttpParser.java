@@ -1517,7 +1517,7 @@ public class HttpParser
                                     byte peek = buffer.get(posAfterValue);
                                     if (peek == CARRIAGE_RETURN || peek == LINE_FEED)
                                     {
-                                        if(Objects.nonNull(_header))
+                                        if (Objects.nonNull(_header))
                                         {
                                             caseInsensitiveHeader(_headerString, _header.asString());
                                         }
