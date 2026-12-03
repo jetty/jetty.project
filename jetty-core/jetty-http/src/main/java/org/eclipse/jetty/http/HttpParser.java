@@ -1476,7 +1476,6 @@ public class HttpParser
                                         String en = BufferUtil.toString(buffer, buffer.position() - 1, n.length(), StandardCharsets.US_ASCII);
                                         if (!n.equals(en))
                                         {
-                                            reportComplianceViolation(CASE_SENSITIVE_FIELD_NAME, en);
                                             n = en;
                                             cachedField = newHttpField(cachedField.getHeader(), n, v);
                                         }
@@ -1518,6 +1517,11 @@ public class HttpParser
                                     byte peek = buffer.get(posAfterValue);
                                     if (peek == CARRIAGE_RETURN || peek == LINE_FEED)
                                     {
+                                        if(Objects.nonNull(_header))
+                                        {
+                                            caseInsensitiveHeader(_headerString, _header.asString());
+                                        }
+
                                         _field = cachedField;
                                         _valueString = v;
                                         buffer.position(posAfterValue + 1);

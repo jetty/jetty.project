@@ -1359,6 +1359,50 @@ public class HttpParserTest
     }
 
     @ParameterizedTest
+    @MethodSource("caseSensitiveFieldNameEventCases")
+    public void testRFC9110CaseSensitiveFieldNameEventCount(
+        HttpCompliance compliance, String headerLine, String expectedHeaderName, List<String> expectedEvents
+    )
+    {
+        HttpParser.RequestHandler handler = new Handler();
+        ByteBuffer buffer = BufferUtil.toBuffer("""
+            GET / HTTP/1.1\r
+            Host: localhost\r
+            %s
+            \r
+            """.formatted(headerLine));
+        parseAll(new HttpParser(handler, compliance), buffer);
+        assertNull(_bad);
+        assertTrue(_messageCompleted);
+        assertEquals(2, _fields.size());
+        assertEquals(expectedHeaderName, _fields.get(1).getName());
+        assertComplianceViolationEvents(expectedEvents);
+    }
+    
+    private static Stream<Arguments> caseSensitiveFieldNameEventCases()
+    {
+        HttpCompliance rfc9110CaseSensitive = HttpCompliance.RFC9110.with(
+            "RFC9110_CASE_SENSITIVE_TEST", 
+            HttpCompliance.Violation.CASE_SENSITIVE_FIELD_NAME
+        );
+        String lastModifiedWithSpace = "last-modified: Fri, 01 Jan 1990 00:00:00 GMT\r";
+        String lastModifiedWithoutSpace = "last-modified:Fri, 01 Jan 1990 00:00:00 GMT\r";
+        String contentLanguageWithoutSpace = "content-language:en\r";
+        String contentLanguageWithSpace = "content-language: en\r";
+
+        List<String> oneCaseSensitiveFieldNameEvent = List.of("HttpCompliance.CASE_SENSITIVE_FIELD_NAME (allowed)");
+
+        return Stream.of(
+            Arguments.of(HttpCompliance.RFC9110, lastModifiedWithSpace, "Last-Modified", List.of()),
+            Arguments.of(HttpCompliance.RFC9110, lastModifiedWithoutSpace, "Last-Modified", List.of()),
+            Arguments.of(rfc9110CaseSensitive, lastModifiedWithSpace, "last-modified", oneCaseSensitiveFieldNameEvent),
+            Arguments.of(rfc9110CaseSensitive, lastModifiedWithoutSpace, "last-modified", oneCaseSensitiveFieldNameEvent),
+            Arguments.of(rfc9110CaseSensitive, contentLanguageWithoutSpace, "content-language", oneCaseSensitiveFieldNameEvent),
+            Arguments.of(rfc9110CaseSensitive, contentLanguageWithSpace, "content-language", oneCaseSensitiveFieldNameEvent)
+        );
+    }
+
+    @ParameterizedTest
     @MethodSource("headerNameCases")
     public void testCaseInsensitiveHeaderName(HttpCompliance compliance, String received, String canonical, String expected)
     {
