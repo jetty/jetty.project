@@ -18,6 +18,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 
+import org.eclipse.jetty.util.thread.VirtualThreadPool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -41,12 +42,16 @@ public class VirtualThreads
      * If the given executor does not implement {@link Configurable},
      * or it has not been configured to use virtual threads, then the
      * given executor is returned.
+     * A {@link VirtualThreadPool} is returned as is, so that its limits
+     * are honored, rather than its virtual threads executor.
      * @param executor The executor to use
      * @return An executor that will use virtual threads if configured, otherwise the passed executor
      * @see #getVirtualThreadsExecutor(Executor)
      */
     public static Executor getExecutor(Executor executor)
     {
+        if (executor instanceof VirtualThreadPool)
+            return executor;
         Executor virtualExecutor = VirtualThreads.getVirtualThreadsExecutor(executor);
         return virtualExecutor == null ? executor : virtualExecutor;
     }
