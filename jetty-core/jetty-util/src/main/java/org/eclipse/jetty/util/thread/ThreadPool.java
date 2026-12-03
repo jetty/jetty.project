@@ -114,23 +114,41 @@ public interface ThreadPool extends Executor
             return;
         }
 
+        // The task cannot be queued in an Executor.
+
         if (executor instanceof TryExecutor tryExecutor && tryExecutor.tryExecute(task))
             return;
 
-        Executor virtual = VirtualThreads.getVirtualThreadsExecutor(executor);
-        if (virtual != null)
-        {
-            virtual.execute(task);
-            return;
-        }
+        Executor vtExecutor = findUnlimitedVirtualThreadExecutor(executor);
+        // Fall back to a platform thread if virtual threads are not configured.
+        executor = vtExecutor != null ? vtExecutor : t -> new Thread(t, "jetty-immediate-executor").start();
 
         try
         {
-            new Thread(task, "jetty-immediate-executor").start();
+            // Guaranteed to never be queued.
+            executor.execute(task);
         }
         catch (Throwable ignored)
         {
             task.run();
         }
+    }
+
+    private static Executor findUnlimitedVirtualThreadExecutor(Executor executor)
+    {
+        // Extract the nested virtual thread executor, for example from a QueuedThreadPool.
+        Executor vtExecutor = executor instanceof VirtualThreadPool ? executor : VirtualThreads.getVirtualThreadsExecutor(executor);
+        // Virtual threads were not configured, don't use them.
+        if (vtExecutor == null)
+            return null;
+        if (vtExecutor instanceof VirtualThreadPool vtp)
+        {
+            // It is our own VirtualThreadPool, get the
+            // nested unlimited virtual thread executor.
+            return vtp.getVirtualThreadsExecutor();
+        }
+        // There is a virtual thread executor, but we don't
+        // know if it is limited, so use the unlimited default.
+        return VirtualThreads.getDefaultVirtualThreadsExecutor();
     }
 }

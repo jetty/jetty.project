@@ -13,12 +13,19 @@
 
 package org.eclipse.jetty.util.thread;
 
+import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.jetty.util.StringUtil;
+import org.eclipse.jetty.util.VirtualThreads;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledForJreRange;
 import org.junit.jupiter.api.condition.JRE;
@@ -27,8 +34,10 @@ import static org.awaitility.Awaitility.await;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.instanceOf;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.sameInstance;
 import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisabledForJreRange(max = JRE.JAVA_20)
@@ -187,6 +196,270 @@ public class VirtualThreadPoolTest
         assertTrue(latch2.await(5, TimeUnit.SECONDS));
 
         vtp.stop();
+    }
+
+    @Test
+    public void testExecuteReleasesPermits() throws Exception
+    {
+        int maxTasks = 2;
+        VirtualThreadPool vtp = new VirtualThreadPool(maxTasks);
+        vtp.start();
+        Semaphore semaphore = vtp.getBean(Semaphore.class);
+
+        // Run more tasks than permits, the permits must be returned.
+        int tasks = 10 * maxTasks;
+        CountDownLatch ran = new CountDownLatch(tasks);
+        for (int i = 0; i < tasks; ++i)
+        {
+            vtp.execute(ran::countDown);
+        }
+        assertTrue(ran.await(5, TimeUnit.SECONDS));
+        await().atMost(5, TimeUnit.SECONDS).until(semaphore::availablePermits, is(maxTasks));
+
+        vtp.stop();
+    }
+
+    @Test
+    public void testTryExecuteReleasesPermits() throws Exception
+    {
+        int maxTasks = 2;
+        VirtualThreadPool vtp = new VirtualThreadPool(maxTasks);
+        vtp.start();
+        Semaphore semaphore = vtp.getBean(Semaphore.class);
+
+        for (int i = 0; i < 10 * maxTasks; ++i)
+        {
+            CountDownLatch ran = new CountDownLatch(1);
+            await().atMost(5, TimeUnit.SECONDS).until(() -> vtp.tryExecute(ran::countDown));
+            assertTrue(ran.await(5, TimeUnit.SECONDS));
+        }
+        await().atMost(5, TimeUnit.SECONDS).until(semaphore::availablePermits, is(maxTasks));
+
+        vtp.stop();
+    }
+
+    @Test
+    public void testTryExecuteWithoutPermits() throws Exception
+    {
+        VirtualThreadPool vtp = new VirtualThreadPool(1);
+        vtp.start();
+
+        CountDownLatch blocked = new CountDownLatch(1);
+        CountDownLatch unblock = new CountDownLatch(1);
+        vtp.execute(() -> block(blocked, unblock));
+        assertTrue(blocked.await(5, TimeUnit.SECONDS));
+
+        // No permits available, tryExecute() must not accept the task.
+        CountDownLatch ran = new CountDownLatch(1);
+        assertFalse(vtp.tryExecute(ran::countDown));
+        assertFalse(ran.await(500, TimeUnit.MILLISECONDS));
+
+        // Once the permit is released, tryExecute() accepts the task.
+        unblock.countDown();
+        await().atMost(5, TimeUnit.SECONDS).until(() -> vtp.tryExecute(ran::countDown));
+        assertTrue(ran.await(5, TimeUnit.SECONDS));
+
+        vtp.stop();
+    }
+
+    @Test
+    public void testTryExecuteReleasesPermitWhenExecutorThrows() throws Exception
+    {
+        Executor virtual = VirtualThreads.getDefaultVirtualThreadsExecutor();
+        AtomicReference<RuntimeException> failure = new AtomicReference<>();
+        VirtualThreadPool vtp = new VirtualThreadPool(1);
+        vtp.setVirtualThreadsExecutor(task ->
+        {
+            RuntimeException x = failure.getAndSet(null);
+            if (x != null)
+                throw x;
+            virtual.execute(task);
+        });
+        vtp.start();
+        Semaphore semaphore = vtp.getBean(Semaphore.class);
+
+        // A rejection makes tryExecute() return false.
+        failure.set(new RejectedExecutionException());
+        CountDownLatch ran = new CountDownLatch(1);
+        assertFalse(vtp.tryExecute(ran::countDown));
+        assertThat(semaphore.availablePermits(), is(1));
+
+        // Other exceptions are rethrown.
+        failure.set(new IllegalStateException());
+        assertThrows(IllegalStateException.class, () -> vtp.tryExecute(ran::countDown));
+        assertThat(semaphore.availablePermits(), is(1));
+
+        // The permits have not leaked, so the task can be executed.
+        assertTrue(vtp.tryExecute(ran::countDown));
+        assertTrue(ran.await(5, TimeUnit.SECONDS));
+        await().atMost(5, TimeUnit.SECONDS).until(semaphore::availablePermits, is(1));
+
+        vtp.stop();
+    }
+
+    @Test
+    public void testTryExecuteUnlimited() throws Exception
+    {
+        VirtualThreadPool vtp = new VirtualThreadPool(0);
+        vtp.start();
+
+        CountDownLatch ran = new CountDownLatch(1);
+        assertTrue(vtp.tryExecute(ran::countDown));
+        assertTrue(ran.await(5, TimeUnit.SECONDS));
+
+        vtp.stop();
+    }
+
+    @Test
+    public void testTryExecuteNotRunning()
+    {
+        VirtualThreadPool vtp = new VirtualThreadPool();
+        assertFalse(vtp.tryExecute(() -> {}));
+    }
+
+    @Test
+    public void testInterruptedWhileWaitingForPermitDoesNotAddPermit() throws Exception
+    {
+        Executor virtual = VirtualThreads.getDefaultVirtualThreadsExecutor();
+        Queue<Thread> threads = new ConcurrentLinkedQueue<>();
+        VirtualThreadPool vtp = new VirtualThreadPool(1);
+        vtp.setVirtualThreadsExecutor(task -> virtual.execute(() ->
+        {
+            threads.add(Thread.currentThread());
+            task.run();
+        }));
+        vtp.start();
+        Semaphore semaphore = vtp.getBean(Semaphore.class);
+
+        CountDownLatch blocked = new CountDownLatch(1);
+        CountDownLatch unblock = new CountDownLatch(1);
+        vtp.execute(() -> block(blocked, unblock));
+        assertTrue(blocked.await(5, TimeUnit.SECONDS));
+
+        // This task waits for a permit.
+        CountDownLatch ran = new CountDownLatch(1);
+        vtp.execute(ran::countDown);
+        await().atMost(5, TimeUnit.SECONDS).until(semaphore::hasQueuedThreads);
+        // The blocked task is TIMED_WAITING, the task waiting for a permit is WAITING.
+        Thread waiter = threads.stream()
+            .filter(thread -> thread.getState() == Thread.State.WAITING)
+            .findFirst()
+            .orElseThrow();
+
+        // Interrupt the task waiting for a permit, it must not run.
+        waiter.interrupt();
+        waiter.join(5000);
+        assertFalse(waiter.isAlive());
+        assertFalse(ran.await(500, TimeUnit.MILLISECONDS));
+
+        // Releasing the blocked task must restore exactly the max number of permits.
+        unblock.countDown();
+        await().atMost(5, TimeUnit.SECONDS).until(semaphore::availablePermits, is(1));
+        // Give time to a wrong extra release to happen.
+        Thread.sleep(500);
+        assertThat(semaphore.availablePermits(), is(1));
+
+        vtp.stop();
+    }
+
+    @Test
+    public void testExecuteImmediatelyWithVirtualThreadPoolWithoutPermits() throws Exception
+    {
+        VirtualThreadPool vtp = new VirtualThreadPool(1);
+        vtp.start();
+
+        CountDownLatch blocked = new CountDownLatch(1);
+        CountDownLatch unblock = new CountDownLatch(1);
+        vtp.execute(() -> block(blocked, unblock));
+        assertTrue(blocked.await(5, TimeUnit.SECONDS));
+
+        // The task must run even if there are no permits, for example
+        // because it may unblock the task that holds the only permit.
+        CompletableFuture<Boolean> ran = new CompletableFuture<>();
+        ThreadPool.executeImmediately(vtp, () ->
+        {
+            ran.complete(VirtualThreads.isVirtualThread());
+            unblock.countDown();
+        });
+        assertTrue(ran.get(5, TimeUnit.SECONDS));
+
+        vtp.stop();
+    }
+
+    @Test
+    public void testExecuteImmediatelyWithQueuedThreadPoolAndVirtualThreadPoolWithoutPermits() throws Exception
+    {
+        VirtualThreadPool vtp = new VirtualThreadPool(1);
+        QueuedThreadPool qtp = new QueuedThreadPool();
+        qtp.setVirtualThreadsExecutor(vtp);
+        qtp.addBean(vtp);
+        qtp.start();
+
+        CountDownLatch blocked = new CountDownLatch(1);
+        CountDownLatch unblock = new CountDownLatch(1);
+        vtp.execute(() -> block(blocked, unblock));
+        assertTrue(blocked.await(5, TimeUnit.SECONDS));
+
+        // The task must run even if there are no permits, for example
+        // because it may unblock the task that holds the only permit.
+        CompletableFuture<Boolean> ran = new CompletableFuture<>();
+        ThreadPool.executeImmediately(qtp, () ->
+        {
+            ran.complete(VirtualThreads.isVirtualThread());
+            unblock.countDown();
+        });
+        assertTrue(ran.get(5, TimeUnit.SECONDS));
+
+        qtp.stop();
+    }
+
+    @Test
+    public void testExecuteImmediatelyWithQueuedThreadPoolAndVirtualThreadsExecutor() throws Exception
+    {
+        QueuedThreadPool qtp = new QueuedThreadPool();
+        qtp.setReservedThreads(0);
+        qtp.setVirtualThreadsExecutor(VirtualThreads.getDefaultVirtualThreadsExecutor());
+        qtp.start();
+
+        CompletableFuture<Boolean> ran = new CompletableFuture<>();
+        ThreadPool.executeImmediately(qtp, () -> ran.complete(VirtualThreads.isVirtualThread()));
+        assertTrue(ran.get(5, TimeUnit.SECONDS));
+
+        qtp.stop();
+    }
+
+    @Test
+    public void testExecuteImmediatelyWithQueuedThreadPoolAndFullVirtualThreadsExecutor() throws Exception
+    {
+        QueuedThreadPool qtp = new QueuedThreadPool();
+        qtp.setReservedThreads(0);
+        // A virtual threads executor that is full, and queues the tasks
+        // until it can run them, which in this test never happens.
+        Queue<Runnable> queued = new ConcurrentLinkedQueue<>();
+        qtp.setVirtualThreadsExecutor(queued::add);
+        qtp.start();
+
+        // The task must run even if the virtual threads executor is full.
+        CompletableFuture<Boolean> ran = new CompletableFuture<>();
+        ThreadPool.executeImmediately(qtp, () -> ran.complete(VirtualThreads.isVirtualThread()));
+        assertTrue(ran.get(5, TimeUnit.SECONDS));
+        assertTrue(queued.isEmpty());
+
+        qtp.stop();
+    }
+
+    private static void block(CountDownLatch blocked, CountDownLatch unblock)
+    {
+        try
+        {
+            blocked.countDown();
+            if (!unblock.await(30, TimeUnit.SECONDS))
+                throw new IllegalStateException("timed out waiting for unblock");
+        }
+        catch (InterruptedException x)
+        {
+            throw new RuntimeException(x);
+        }
     }
 
     public static int count(String str, String subStr)

@@ -29,6 +29,7 @@ import org.eclipse.jetty.util.component.ContainerLifeCycle;
 import org.eclipse.jetty.util.thread.ExecutionStrategy;
 import org.eclipse.jetty.util.thread.Invocable;
 import org.eclipse.jetty.util.thread.TryExecutor;
+import org.eclipse.jetty.util.thread.VirtualThreadPool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -147,7 +148,9 @@ public class AdaptiveExecutionStrategy extends ContainerLifeCycle implements Exe
         _producer = producer;
         _executor = executor;
         _tryExecutor = TryExecutor.asTryExecutor(executor);
-        _virtualExecutor = VirtualThreads.getVirtualThreadsExecutor(_executor);
+        // A VirtualThreadPool is used as is, so that its limits are
+        // honored, rather than its unlimited virtual threads executor.
+        _virtualExecutor = executor instanceof VirtualThreadPool ? executor : VirtualThreads.getVirtualThreadsExecutor(executor);
         installBean(_producer);
         installBean(_tryExecutor);
         installBean(_virtualExecutor);

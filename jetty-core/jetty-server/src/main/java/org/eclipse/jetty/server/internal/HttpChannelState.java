@@ -74,6 +74,7 @@ import org.eclipse.jetty.util.thread.Invocable;
 import org.eclipse.jetty.util.thread.Scheduler;
 import org.eclipse.jetty.util.thread.SerializedInvoker;
 import org.eclipse.jetty.util.thread.ThreadPool;
+import org.eclipse.jetty.util.thread.VirtualThreadPool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -251,6 +252,10 @@ public class HttpChannelState implements HttpChannel, Components
     public Executor getExecutor()
     {
         Executor executor = getServer().getThreadPool();
+        // A VirtualThreadPool is returned as is, so that its limits are
+        // honored, rather than its unlimited virtual threads executor.
+        if (executor instanceof VirtualThreadPool)
+            return executor;
         Executor virtualExecutor = VirtualThreads.getVirtualThreadsExecutor(executor);
         return virtualExecutor != null ? virtualExecutor : executor;
     }
