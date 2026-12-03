@@ -1411,6 +1411,45 @@ public class HttpParserTest
         assertEquals(expected, parser.caseInsensitiveHeader(received, canonical));
     }
 
+    @ParameterizedTest
+    @MethodSource("headerNameCases")
+    public void testFieldNameWithReusedParser(HttpCompliance compliance, String received, String canonical, String expected)
+    {
+        String value = received.equals("authorization") ? "Basic dXNlcjpwYXNz" : "text/plain";
+        String headerLine = "%s: %s\r\n".formatted(received, value);
+        String request = "GET / HTTP/1.1\r\nHost: localhost\r\n%s\r\n".formatted(headerLine);
+        HttpParser.RequestHandler handler = new Handler();
+        HttpParser parser = new HttpParser(handler, compliance);
+
+        parser.setHeaderCacheSize(1024);
+
+        assertEquals(expected, parseFieldName(parser, request, headerLine, -1));
+        assertEquals(expected, parseFieldName(parser, request, headerLine, 5));
+        assertEquals(expected, parseFieldName(parser, request, headerLine, -1));
+    }
+
+    private String parseFieldName(HttpParser parser, String request, String headerLine, int splitInName)
+    {
+        byte[] bytes = request.getBytes(StandardCharsets.US_ASCII);
+        int split = splitInName < 0 ? bytes.length : request.indexOf(headerLine) + splitInName;
+        ByteBuffer first = ByteBuffer.wrap(bytes, 0, split);
+        
+        while (!parser.isState(HttpParser.State.END) && first.hasRemaining())
+            parser.parseNext(first);
+
+        if (splitInName >= 0)
+            assertFalse(parser.isState(HttpParser.State.END));
+
+        ByteBuffer second = ByteBuffer.wrap(bytes, split, bytes.length - split);
+        while (!parser.isState(HttpParser.State.END) && second.hasRemaining())
+            parser.parseNext(second);
+
+        String name = _fields.get(1).getName();
+        parser.reset();
+
+        return name;
+    }
+
     private static Stream<Arguments> headerNameCases()
     {
         HttpCompliance rfc9110CaseSensitive = HttpCompliance.RFC9110.with(
