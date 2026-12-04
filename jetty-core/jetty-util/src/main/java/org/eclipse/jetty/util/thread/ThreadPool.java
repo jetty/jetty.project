@@ -121,10 +121,17 @@ public interface ThreadPool extends Executor
         if (executor instanceof TryExecutor tryExecutor && tryExecutor.tryExecute(task))
             return;
 
-        Executor virtual = VirtualThreads.getVirtualThreadsExecutor(executor);
-        if (virtual != null)
+        // The task cannot be queued, so it must run on an unlimited virtual threads
+        // executor: VirtualThreadPool has one, while the virtual threads executor
+        // of other executors may be limited, so use the default one instead.
+        Executor vtExecutor = executor instanceof VirtualThreadPool ? executor : VirtualThreads.getVirtualThreadsExecutor(executor);
+        if (vtExecutor instanceof VirtualThreadPool vtp)
+            vtExecutor = vtp.getVirtualThreadsExecutor();
+        else if (vtExecutor != null)
+            vtExecutor = VirtualThreads.getDefaultVirtualThreadsExecutor();
+        if (vtExecutor != null)
         {
-            virtual.execute(task);
+            vtExecutor.execute(task);
             return;
         }
 
