@@ -402,7 +402,7 @@ public class HttpParser
 
     protected String caseInsensitiveHeader(String orig, String normative)
     {
-        if (CASE_SENSITIVE_FIELD_NAME.isAllowedBy(_complianceMode))
+        if (!CASE_SENSITIVE_FIELD_NAME.isAllowedBy(_complianceMode))
             return normative;
         if (!orig.equals(normative))
             reportComplianceViolation(CASE_SENSITIVE_FIELD_NAME, orig);
@@ -1282,14 +1282,18 @@ public class HttpParser
                 if (addToFieldCache)
                 {
                     if (_field == null)
-                        _field = newHttpField(_header, caseInsensitiveHeader(_headerString, _header.asString()), _valueString);
+                        _field = newHttpField(
+                            _header, 
+                            _header == null ? _headerString : caseInsensitiveHeader(_headerString, _header.asString()), 
+                            _valueString
+                        );
 
                     _fieldCache.add(_field);
                 }
             }
             if (LOG.isDebugEnabled())
                 LOG.debug("parsedHeader({}) header={}, headerString=[{}], valueString=[{}]", _field, _header, _headerString, _valueString);
-            _handler.parsedHeader(_field != null ? _field : newHttpField(_header, _headerString, _valueString));
+            _handler.parsedHeader(_field != null ? _field : newParsedField());
         }
 
         _headerString = _valueString = null;
@@ -1301,11 +1305,17 @@ public class HttpParser
     {
         // handler last header if any.  Delayed to here just in case there was a continuation line (above)
         if (_headerString != null || _valueString != null)
-            _handler.parsedTrailer(_field != null ? _field : newHttpField(_header, _headerString, _valueString));
+            _handler.parsedTrailer(_field != null ? _field : newParsedField());
 
         _headerString = _valueString = null;
         _header = null;
         _field = null;
+    }
+
+    private HttpField newParsedField()
+    {
+        String headerName = _header == null ? _headerString : caseInsensitiveHeader(_headerString, _header.asString());
+        return newHttpField(_header, headerName, _valueString);
     }
 
     private long convertContentLength(String valueString)
@@ -1460,20 +1470,19 @@ public class HttpParser
                                     String n = cachedField.getName();
                                     String v = cachedField.getValue();
 
+                                    if (CASE_SENSITIVE_FIELD_NAME.isAllowedBy(_complianceMode))
+                                    {
+                                        // Have to get the fields exactly from the buffer to match case
+                                        String en = BufferUtil.toString(buffer, buffer.position() - 1, n.length(), StandardCharsets.US_ASCII);
+                                        if (!n.equals(en))
+                                        {
+                                            n = en;
+                                            cachedField = newHttpField(cachedField.getHeader(), n, v);
+                                        }
+                                    }
+
                                     if (!Objects.equals(v, UNMATCHED_VALUE))
                                     {
-                                        if (CASE_SENSITIVE_FIELD_NAME.isAllowedBy(_complianceMode))
-                                        {
-                                            // Have to get the fields exactly from the buffer to match case
-                                            String en = BufferUtil.toString(buffer, buffer.position() - 1, n.length(), StandardCharsets.US_ASCII);
-                                            if (!n.equals(en))
-                                            {
-                                                reportComplianceViolation(CASE_SENSITIVE_FIELD_NAME, en);
-                                                n = en;
-                                                cachedField = newHttpField(cachedField.getHeader(), n, v);
-                                            }
-                                        }
-
                                         if (isHeaderCacheCaseSensitive())
                                         {
                                             String ev = BufferUtil.toString(buffer, buffer.position() + n.length() + 1, v.length(), StandardCharsets.ISO_8859_1);
@@ -1508,6 +1517,11 @@ public class HttpParser
                                     byte peek = buffer.get(posAfterValue);
                                     if (peek == CARRIAGE_RETURN || peek == LINE_FEED)
                                     {
+                                        if (Objects.nonNull(_header))
+                                        {
+                                            caseInsensitiveHeader(_headerString, _header.asString());
+                                        }
+
                                         _field = cachedField;
                                         _valueString = v;
                                         buffer.position(posAfterValue + 1);

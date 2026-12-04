@@ -1300,6 +1300,7 @@ public class HttpParserTest
             GET / http/1.0\r
             HOST: localhost\r
             cOnNeCtIoN: ClOsE\r
+            content-language:en\r
             \r
             """);
         HttpParser.RequestHandler handler = new Handler();
@@ -1314,7 +1315,9 @@ public class HttpParserTest
         assertEquals("localhost", _val[0]);
         assertEquals("Connection", _hdr[1]);
         assertEquals("close", _val[1]);
-        assertEquals(1, _headers);
+        assertEquals("Content-Language", _hdr[2]);
+        assertEquals("en", _val[2]);
+        assertEquals(2, _headers);
 
         List<String> expectedEvents = List.of();
         assertComplianceViolationEvents(expectedEvents);
@@ -1327,6 +1330,7 @@ public class HttpParserTest
             GET / http/1.0\r
             HOST: localhost\r
             cOnNeCtIoN: ClOsE\r
+            content-language:en\r
             \r
             """);
         HttpParser.RequestHandler handler = new Handler();
@@ -1341,14 +1345,124 @@ public class HttpParserTest
         assertEquals("localhost", _val[0]);
         assertEquals("cOnNeCtIoN", _hdr[1]);
         assertEquals("ClOsE", _val[1]);
-        assertEquals(1, _headers);
+        assertEquals("content-language", _hdr[2]);
+        assertEquals("en", _val[2]);
+        assertEquals(2, _headers);
 
         List<String> expectedEvents = List.of(
+            "HttpCompliance.CASE_SENSITIVE_FIELD_NAME (allowed)",
             "HttpCompliance.CASE_SENSITIVE_FIELD_NAME (allowed)",
             "HttpCompliance.CASE_SENSITIVE_FIELD_NAME (allowed)"
         );
 
         assertComplianceViolationEvents(expectedEvents);
+    }
+
+    @ParameterizedTest
+    @MethodSource("caseSensitiveFieldNameEventCases")
+    public void testRFC9110CaseSensitiveFieldNameEventCount(
+        HttpCompliance compliance, String headerLine, String expectedHeaderName, List<String> expectedEvents
+    )
+    {
+        HttpParser.RequestHandler handler = new Handler();
+        ByteBuffer buffer = BufferUtil.toBuffer("""
+            GET / HTTP/1.1\r
+            Host: localhost\r
+            %s
+            \r
+            """.formatted(headerLine));
+        parseAll(new HttpParser(handler, compliance), buffer);
+        assertNull(_bad);
+        assertTrue(_messageCompleted);
+        assertEquals(2, _fields.size());
+        assertEquals(expectedHeaderName, _fields.get(1).getName());
+        assertComplianceViolationEvents(expectedEvents);
+    }
+    
+    private static Stream<Arguments> caseSensitiveFieldNameEventCases()
+    {
+        HttpCompliance rfc9110CaseSensitive = HttpCompliance.RFC9110.with(
+            "RFC9110_CASE_SENSITIVE_TEST", 
+            HttpCompliance.Violation.CASE_SENSITIVE_FIELD_NAME
+        );
+        String lastModifiedWithSpace = "last-modified: Fri, 01 Jan 1990 00:00:00 GMT\r";
+        String lastModifiedWithoutSpace = "last-modified:Fri, 01 Jan 1990 00:00:00 GMT\r";
+        String contentLanguageWithoutSpace = "content-language:en\r";
+        String contentLanguageWithSpace = "content-language: en\r";
+
+        List<String> oneCaseSensitiveFieldNameEvent = List.of("HttpCompliance.CASE_SENSITIVE_FIELD_NAME (allowed)");
+
+        return Stream.of(
+            Arguments.of(HttpCompliance.RFC9110, lastModifiedWithSpace, "Last-Modified", List.of()),
+            Arguments.of(HttpCompliance.RFC9110, lastModifiedWithoutSpace, "Last-Modified", List.of()),
+            Arguments.of(rfc9110CaseSensitive, lastModifiedWithSpace, "last-modified", oneCaseSensitiveFieldNameEvent),
+            Arguments.of(rfc9110CaseSensitive, lastModifiedWithoutSpace, "last-modified", oneCaseSensitiveFieldNameEvent),
+            Arguments.of(rfc9110CaseSensitive, contentLanguageWithoutSpace, "content-language", oneCaseSensitiveFieldNameEvent),
+            Arguments.of(rfc9110CaseSensitive, contentLanguageWithSpace, "content-language", oneCaseSensitiveFieldNameEvent)
+        );
+    }
+
+    @ParameterizedTest
+    @MethodSource("headerNameCases")
+    public void testCaseInsensitiveHeaderName(HttpCompliance compliance, String received, String canonical, String expected)
+    {
+        HttpParser.RequestHandler handler = new Handler();
+        HttpParser parser = new HttpParser(handler, compliance);
+        assertEquals(expected, parser.caseInsensitiveHeader(received, canonical));
+    }
+
+    @ParameterizedTest
+    @MethodSource("headerNameCases")
+    public void testFieldNameWithReusedParser(HttpCompliance compliance, String received, String canonical, String expected)
+    {
+        String value = received.equals("authorization") ? "Basic dXNlcjpwYXNz" : "text/plain";
+        String headerLine = "%s: %s\r\n".formatted(received, value);
+        String request = "GET / HTTP/1.1\r\nHost: localhost\r\n%s\r\n".formatted(headerLine);
+        HttpParser.RequestHandler handler = new Handler();
+        HttpParser parser = new HttpParser(handler, compliance);
+
+        parser.setHeaderCacheSize(1024);
+
+        assertEquals(expected, parseFieldName(parser, request, headerLine, -1));
+        assertEquals(expected, parseFieldName(parser, request, headerLine, 5));
+        assertEquals(expected, parseFieldName(parser, request, headerLine, -1));
+    }
+
+    private String parseFieldName(HttpParser parser, String request, String headerLine, int splitInName)
+    {
+        byte[] bytes = request.getBytes(StandardCharsets.US_ASCII);
+        int split = splitInName < 0 ? bytes.length : request.indexOf(headerLine) + splitInName;
+        ByteBuffer first = ByteBuffer.wrap(bytes, 0, split);
+        
+        while (!parser.isState(HttpParser.State.END) && first.hasRemaining())
+            parser.parseNext(first);
+
+        if (splitInName >= 0)
+            assertFalse(parser.isState(HttpParser.State.END));
+
+        ByteBuffer second = ByteBuffer.wrap(bytes, split, bytes.length - split);
+        while (!parser.isState(HttpParser.State.END) && second.hasRemaining())
+            parser.parseNext(second);
+
+        String name = _fields.get(1).getName();
+        parser.reset();
+
+        return name;
+    }
+
+    private static Stream<Arguments> headerNameCases()
+    {
+        HttpCompliance rfc9110CaseSensitive = HttpCompliance.RFC9110.with(
+            "RFC9110_CASE_SENSITIVE_TEST", 
+            HttpCompliance.Violation.CASE_SENSITIVE_FIELD_NAME
+        );
+
+        return Stream.of(
+            Arguments.of(HttpCompliance.RFC9110, "authorization", "Authorization", "Authorization"),
+            Arguments.of(HttpCompliance.RFC9110, "content-type", "Content-Type", "Content-Type"),
+            Arguments.of(rfc9110CaseSensitive, "authorization", "Authorization", "authorization"),
+            Arguments.of(rfc9110CaseSensitive, "content-type", "Content-Type", "content-type")
+        );
     }
 
     @ParameterizedTest
@@ -1363,6 +1477,9 @@ public class HttpParserTest
                 "Header3: 3" + scenario.eol +
                 "Header4:value4" + scenario.eol +
                 "Server5: notServer" + scenario.eol +
+                "authorization: example" + scenario.eol +
+                "Content-type: application/json" + scenario.eol +
+                "X-CUSTOM-header: custom header" + scenario.eol +
                 scenario.eol +
                 "ZZZZ");
         buffer.position(2);
@@ -1408,7 +1525,13 @@ public class HttpParserTest
             assertEquals("value4", _val[4]);
             assertEquals("Server5", _hdr[5]);
             assertEquals("notServer", _val[5]);
-            assertEquals(5, _headers);
+            assertEquals("Authorization", _hdr[6]);
+            assertEquals("example", _val[6]);
+            assertEquals("Content-Type", _hdr[7]);
+            assertEquals("application/json", _val[7]);
+            assertEquals("X-CUSTOM-header", _hdr[8]);
+            assertEquals("custom header", _val[8]);
+            assertEquals(8, _headers);
         }
     }
 
@@ -1542,6 +1665,7 @@ public class HttpParserTest
                 "ABCDEFGHIJKLMNOPQRSTUVWXYZ" + scenario.eolChunk +
                 "0" + scenario.eolChunk +
                 "Trailer: value" + scenario.eolChunk +
+                "x-forwarded-For: https://example.com/" + scenario.eolChunk +
                 scenario.eolChunk);
         HttpParser.RequestHandler handler = new Handler();
         HttpParser parser = new HttpParser(handler, scenario.compliance);
@@ -1564,10 +1688,13 @@ public class HttpParserTest
         assertEquals("Header1", _hdr[0]);
         assertEquals("value1", _val[0]);
         assertEquals("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ", _content);
-        assertEquals(1, _trailers.size());
+        assertEquals(2, _trailers.size());
         HttpField trailer1 = _trailers.get(0);
         assertEquals("Trailer", trailer1.getName());
         assertEquals("value", trailer1.getValue());
+        HttpField trailer2 = _trailers.get(1);
+        assertEquals("X-Forwarded-For", trailer2.getName());
+        assertEquals("https://example.com/", trailer2.getValue());
 
         assertTrue(_headerCompleted);
         assertTrue(_messageCompleted);
