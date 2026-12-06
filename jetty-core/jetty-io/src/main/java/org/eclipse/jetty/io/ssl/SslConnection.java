@@ -1695,6 +1695,7 @@ public class SslConnection extends AbstractConnection implements Connection.Upgr
             public void failed(final Throwable x)
             {
                 boolean failFillInterest;
+                boolean interested;
                 try (AutoLock ignored = _lock.lock())
                 {
                     if (LOG.isDebugEnabled())
@@ -1703,11 +1704,16 @@ public class SslConnection extends AbstractConnection implements Connection.Upgr
                     lockedDiscardEncryptedOutputBuffer();
 
                     _flushState = FlushState.IDLE;
+                    interested = _fillState == FillState.INTERESTED && shouldPreserveInput(x);
                     failFillInterest = _fillState == FillState.WAIT_FOR_FLUSH ||
-                        _fillState == FillState.INTERESTED;
+                        (_fillState == FillState.INTERESTED && !interested);
                     if (failFillInterest)
                         _fillState = FillState.IDLE;
                 }
+
+                // The read may have started this write instead of registering read interest.
+                if (interested)
+                    ensureFillInterested();
 
                 getExecutor().execute(() ->
                 {
