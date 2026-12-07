@@ -97,7 +97,8 @@
                 </delete>
                 <!-- whenempty=create so an (offline) build with no component SBOMs still
                      produces the file, keeping the copy and artifact attachment below valid. -->
-                <zip destfile="${project.build.directory}/${project.artifactId}-${project.version}-sbom.zip" whenempty="create">
+                <!-- fixed entry times so the sbom zip is the same on every build -->
+                <zip destfile="${project.build.directory}/${project.artifactId}-${project.version}-sbom.zip" modificationtime="${project.build.outputTimestamp}" whenempty="create">
                   <fileset dir="${project.build.directory}/sbom">
                     <include name="*cyclonedx.*"/>
                   </fileset>
