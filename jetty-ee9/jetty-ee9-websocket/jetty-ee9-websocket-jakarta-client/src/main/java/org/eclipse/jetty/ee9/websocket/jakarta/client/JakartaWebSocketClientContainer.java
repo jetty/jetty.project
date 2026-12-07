@@ -45,6 +45,7 @@ import org.eclipse.jetty.ee9.websocket.jakarta.common.JakartaWebSocketFrameHandl
 import org.eclipse.jetty.util.annotation.ManagedObject;
 import org.eclipse.jetty.util.component.Container;
 import org.eclipse.jetty.util.component.ContainerLifeCycle;
+import org.eclipse.jetty.util.thread.AutoLock;
 import org.eclipse.jetty.util.thread.ShutdownThread;
 import org.eclipse.jetty.websocket.core.WebSocketComponents;
 import org.eclipse.jetty.websocket.core.client.WebSocketCoreClient;
@@ -73,7 +74,8 @@ public class JakartaWebSocketClientContainer extends JakartaWebSocketContainer i
             LOG.debug("initialized shutdown map@{} to [{}={}]", SHUTDOWN_MAP.hashCode(), cl, container);
     }
 
-    protected WebSocketCoreClient coreClient;
+    private final AutoLock lock = new AutoLock();
+    protected volatile WebSocketCoreClient coreClient;
     protected Function<WebSocketComponents, WebSocketCoreClient> coreClientFactory;
     private final JakartaWebSocketClientFrameHandlerFactory frameHandlerFactory;
 
@@ -113,13 +115,24 @@ public class JakartaWebSocketClientContainer extends JakartaWebSocketContainer i
 
     protected WebSocketCoreClient getWebSocketCoreClient()
     {
-        if (coreClient == null)
-        {
-            coreClient = coreClientFactory.apply(components);
-            addManaged(coreClient);
-        }
+        WebSocketCoreClient client = coreClient;
+        if (client != null)
+            return client;
 
-        return coreClient;
+        try (AutoLock ignored = lock.lock())
+        {
+            client = coreClient;
+            if (client == null)
+            {
+                // Only publish the core client once it has been
+                // started (if this container is started), so that
+                // concurrent callers never see a non-started one.
+                client = coreClientFactory.apply(components);
+                addManaged(client);
+                coreClient = client;
+            }
+            return client;
+        }
     }
 
     /**
