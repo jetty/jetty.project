@@ -184,7 +184,6 @@
     <brotli4j.version>1.24.0</brotli4j.version>
     <build-helper.maven.plugin.version>3.8.0</build-helper.maven.plugin.version>
     <build-support.version>1.6</build-support.version>
-    <buildnumber.maven.plugin.version>3.4.0</buildnumber.maven.plugin.version>
     <built-by>${user.name}</built-by>
     <checkstyle.version>10.26.1</checkstyle.version>
     <commons-codec.version>1.23.0</commons-codec.version>
@@ -208,6 +207,8 @@
     <felix.version>7.0.5</felix.version>
     <findbugs.jsr305.version>3.0.2</findbugs.jsr305.version>
     <flatten.maven.plugin.version>1.9.0</flatten.maven.plugin.version>
+    <git-commit-id.maven.plugin.version>10.0.2</git-commit-id.maven.plugin.version>
+    <git-commit-id.useNativeGit>true</git-commit-id.useNativeGit>
     <groovy.version>4.0.33</groovy.version>
     <grpc.version>1.85.1</grpc.version>
     <gson.version>2.15.0</gson.version>
@@ -275,6 +276,7 @@
     <maven-build-cache.version>1.3.0</maven-build-cache.version>
     <maven-plugin.plugin.version>3.16.0</maven-plugin.plugin.version>
     <maven.antrun.plugin.version>3.2.0</maven.antrun.plugin.version>
+    <maven.artifact.plugin.version>3.7.0</maven.artifact.plugin.version>
     <maven.assembly.plugin.version>3.8.0</maven.assembly.plugin.version>
     <maven.bundle.plugin.version>5.1.9</maven.bundle.plugin.version>
     <maven.checkstyle.plugin.version>3.6.0</maven.checkstyle.plugin.version>
@@ -1554,6 +1556,11 @@
           <version>${njord.version}</version>
         </plugin>
         <plugin>
+          <groupId>io.github.git-commit-id</groupId>
+          <artifactId>git-commit-id-maven-plugin</artifactId>
+          <version>${git-commit-id.maven.plugin.version}</version>
+        </plugin>
+        <plugin>
           <groupId>net.webtide.tools</groupId>
           <artifactId>webtide-release-tools-plugin</artifactId>
           <version>1.1</version>
@@ -1596,6 +1603,17 @@
               <version>${ant.version}</version>
             </dependency>
           </dependencies>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-artifact-plugin</artifactId>
+          <version>${maven.artifact.plugin.version}</version>
+          <configuration>
+            <ignore>
+              <!-- tycho writes the build time into the p2 metadata (p2.timestamp) and has no option to change it -->
+              <ignore>org.eclipse.jetty/jetty-p2-*-p2site.zip</ignore>
+            </ignore>
+          </configuration>
         </plugin>
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
@@ -1897,11 +1915,6 @@
         </plugin>
         <plugin>
           <groupId>org.codehaus.mojo</groupId>
-          <artifactId>buildnumber-maven-plugin</artifactId>
-          <version>${buildnumber.maven.plugin.version}</version>
-        </plugin>
-        <plugin>
-          <groupId>org.codehaus.mojo</groupId>
           <artifactId>exec-maven-plugin</artifactId>
           <version>${maven.exec.plugin.version}</version>
         </plugin>
@@ -2046,6 +2059,28 @@
               <goal>check</goal>
             </goals>
             <phase>validate</phase>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>io.github.git-commit-id</groupId>
+        <artifactId>git-commit-id-maven-plugin</artifactId>
+        <configuration>
+          <!-- pom modules need the commit id too, every module gets a git-sha.properties -->
+          <skipPoms>false</skipPoms>
+          <!-- still build from a source archive, the build info just says unknown -->
+          <failOnNoGitDirectory>false</failOnNoGitDirectory>
+          <useNativeGit>${git-commit-id.useNativeGit}</useNativeGit>
+          <dateFormat>yyyy-MM-dd'T'HH:mm:ssXXX</dateFormat>
+          <dateFormatTimeZone>UTC</dateFormatTimeZone>
+        </configuration>
+        <executions>
+          <execution>
+            <id>git-commit-time</id>
+            <goals>
+              <goal>revision</goal>
+            </goals>
+            <phase>initialize</phase>
           </execution>
         </executions>
       </plugin>
@@ -2248,28 +2283,6 @@
               <goal>parse-version</goal>
             </goals>
             <phase>validate</phase>
-          </execution>
-        </executions>
-      </plugin>
-      <plugin>
-        <groupId>org.codehaus.mojo</groupId>
-        <artifactId>buildnumber-maven-plugin</artifactId>
-        <executions>
-          <execution>
-            <id>create-git-sha</id>
-            <goals>
-              <goal>create</goal>
-            </goals>
-            <phase>initialize</phase>
-            <configuration>
-              <doCheck>false</doCheck>
-              <doUpdate>false</doUpdate>
-              <getRevisionOnlyOnce>true</getRevisionOnlyOnce>
-              <revisionOnScmFailure>unknown</revisionOnScmFailure>
-              <providerImplementations>
-                <git>git</git>
-              </providerImplementations>
-            </configuration>
           </execution>
         </executions>
       </plugin>
