@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Objects;
 
 import org.eclipse.jetty.http.HttpTokens.EndOfContent;
+import org.eclipse.jetty.util.ArrayUtil;
 import org.eclipse.jetty.util.BufferUtil;
 import org.eclipse.jetty.util.HostPort;
 import org.eclipse.jetty.util.Index;
@@ -1388,7 +1389,12 @@ public class HttpParser
         {
             byte[] scratch = _scratch;
             if (scratch == null || scratch.length < length)
-                _scratch = scratch = new byte[Math.max(length, scratch == null ? 128 : 2 * scratch.length)];
+            {
+                int currentLength = scratch == null ? 0 : scratch.length;
+                // Cannot throw: the end of line is in the buffer, so length < buffer.capacity().
+                int newCapacity = ArrayUtil.growCapacity(currentLength, length - currentLength, buffer.capacity());
+                _scratch = scratch = new byte[newCapacity];
+            }
             buffer.get(start, scratch, 0, length);
             _valueString = new String(scratch, 0, length, StandardCharsets.ISO_8859_1);
         }

@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import org.eclipse.jetty.http.HttpParser.State;
@@ -558,7 +559,7 @@ public class HttpParserTest
      * Parses the message from both a heap and a direct buffer, split in two at every possible position,
      * so that every field value is seen both entirely contained in a buffer and split over two buffers.
      */
-    private void parseSplitAtEveryPosition(String message, HttpCompliance compliance, int maxHeaderBytes, Runnable verifier)
+    private void parseSplitAtEveryPosition(String message, HttpCompliance compliance, int maxHeaderBytes, Consumer<HttpParser> verifier)
     {
         for (boolean direct : new boolean[]{false, true})
         {
@@ -583,7 +584,7 @@ public class HttpParserTest
 
                 try
                 {
-                    verifier.run();
+                    verifier.accept(parser);
                 }
                 catch (AssertionError e)
                 {
@@ -624,7 +625,7 @@ public class HttpParserTest
                 "Other: other value " + eol +
                 eol;
 
-            parseSplitAtEveryPosition(message, HttpCompliance.RFC9110, -1, () ->
+            parseSplitAtEveryPosition(message, HttpCompliance.RFC9110, -1, p ->
             {
                 assertThat(_bad, nullValue());
                 assertTrue(_messageCompleted);
@@ -654,7 +655,7 @@ public class HttpParserTest
                 "Other: other" + eol +
                 eol;
 
-            parseSplitAtEveryPosition(message, HttpCompliance.RFC2616, -1, () ->
+            parseSplitAtEveryPosition(message, HttpCompliance.RFC2616, -1, p ->
             {
                 assertThat(_bad, nullValue());
                 assertTrue(_messageCompleted);
@@ -696,7 +697,7 @@ public class HttpParserTest
                 \r
                 """.formatted(rawValue);
 
-            parseSplitAtEveryPosition(message, HttpCompliance.RFC2616_LEGACY, -1, () ->
+            parseSplitAtEveryPosition(message, HttpCompliance.RFC2616_LEGACY, -1, p ->
             {
                 assertThat(_bad, is(expectedBad));
                 assertFalse(_messageCompleted);
@@ -720,7 +721,7 @@ public class HttpParserTest
         // The limit is not exceeded.
         for (int maxHeaderBytes : new int[]{length, length + 1})
         {
-            parseSplitAtEveryPosition(message, HttpCompliance.RFC9110, maxHeaderBytes, () ->
+            parseSplitAtEveryPosition(message, HttpCompliance.RFC9110, maxHeaderBytes, p ->
             {
                 assertThat(_bad, nullValue());
                 assertTrue(_messageCompleted);
@@ -734,10 +735,32 @@ public class HttpParserTest
         {
             for (int maxHeaderBytes = message.indexOf("Name"); maxHeaderBytes < length; maxHeaderBytes++)
             {
-                parseSplitAtEveryPosition(message, HttpCompliance.RFC9110, maxHeaderBytes, () ->
+                // The byte at this index is the first one over the limit.
+                int failingIndex = maxHeaderBytes;
+                // A field is delivered when the first byte of the next line is parsed,
+                // or the LF of the empty line for the last field.
+                int expectedFields = 0;
+                for (int nextLine : new int[]{message.indexOf("Name"), message.indexOf("Other"), length - 1})
+                {
+                    if (nextLine < failingIndex)
+                        expectedFields++;
+                }
+                int fields = expectedFields;
+                parseSplitAtEveryPosition(message, HttpCompliance.RFC9110, maxHeaderBytes, p ->
                 {
                     assertThat(_bad, is("431"));
                     assertFalse(_messageCompleted);
+                    // Bytes are counted one at a time up to the one that exceeds the limit,
+                    // so the failure is on that exact byte and not after a bulk count.
+                    assertThat(p.getHeaderLength(), is(failingIndex + 1));
+                    // The fields delivered before the failure depend on where it happened.
+                    assertThat(_headers + 1, is(fields));
+                    if (fields > 0)
+                        assertEquals("localhost", _val[0]);
+                    if (fields > 1)
+                        assertEquals("x".repeat(64), _val[1]);
+                    if (fields > 2)
+                        assertEquals("other", _val[2]);
                 });
             }
         }
