@@ -2982,6 +2982,7 @@
       <properties>
         <checkstyle.skip>true</checkstyle.skip>
         <enforcer.skip>true</enforcer.skip>
+        <skipITs>true</skipITs>
         <skipTests>true</skipTests>
         <spotbugs.skip>true</spotbugs.skip>
         <spotless.skip>true</spotless.skip>
