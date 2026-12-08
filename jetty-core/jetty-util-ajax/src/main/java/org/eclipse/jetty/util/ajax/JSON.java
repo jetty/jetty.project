@@ -484,12 +484,26 @@ public class JSON
                 appendNull(buffer);
                 return;
             }
+            checkFinite(number);
             buffer.append(String.valueOf(number));
         }
         catch (IOException e)
         {
             throw new RuntimeException(e);
         }
+    }
+
+    /**
+     * <p>RFC 8259 does not allow non-finite numbers ({@code NaN} and {@code Infinity}),
+     * so they cannot be generated.</p>
+     *
+     * @param number the number to check
+     * @throws IllegalArgumentException if the number is non-finite
+     */
+    private static void checkFinite(Number number)
+    {
+        if ((number instanceof Double d && !Double.isFinite(d)) || (number instanceof Float f && !Float.isFinite(f)))
+            throw new IllegalArgumentException("Non-finite number not allowed in JSON: " + number);
     }
 
     public void appendString(Appendable buffer, String string)
@@ -929,9 +943,6 @@ public class JSON
                     case 'u':
                         complete("undefined", source);
                         return null;
-                    case 'N':
-                        complete("NaN", source);
-                        return null;
                     case '/':
                         commentState = 1;
                         break;
@@ -1245,6 +1256,7 @@ public class JSON
     protected Number parseNumber(Source source)
     {
         boolean minus = false;
+        boolean digits = false;
         long number = 0;
         StringBuilder buffer = null;
 
@@ -1264,7 +1276,20 @@ public class JSON
                 case '7':
                 case '8':
                 case '9':
-                    number = number * 10 + (c - '0');
+                    int digit = c - '0';
+                    // The magnitude is accumulated as an unsigned long,
+                    // so that it can reach 2^63 for Long.MIN_VALUE.
+                    long limit = minus ? Long.MIN_VALUE : Long.MAX_VALUE;
+                    if (Long.compareUnsigned(number, Long.divideUnsigned(limit - digit, 10)) > 0)
+                    {
+                        // Too large for a long, parse it as a double.
+                        buffer = newDoubleBuffer(minus, number);
+                        buffer.append(c);
+                        source.next();
+                        break longLoop;
+                    }
+                    number = number * 10 + digit;
+                    digits = true;
                     source.next();
                     break;
                 case '-':
@@ -1277,10 +1302,7 @@ public class JSON
                 case '.':
                 case 'e':
                 case 'E':
-                    buffer = new StringBuilder(16);
-                    if (minus)
-                        buffer.append('-');
-                    buffer.append(number);
+                    buffer = newDoubleBuffer(minus, number);
                     buffer.append(c);
                     source.next();
                     break longLoop;
@@ -1290,7 +1312,12 @@ public class JSON
         }
 
         if (buffer == null)
+        {
+            // A sign without digits, for example -NaN or -Infinity.
+            if (!digits)
+                throw new IllegalStateException("bad number in " + source);
             return minus ? -1 * number : number;
+        }
 
         doubleLoop:
         while (source.hasNext())
@@ -1320,7 +1347,21 @@ public class JSON
                     break doubleLoop;
             }
         }
-        return Double.valueOf(buffer.toString());
+        // A syntactically valid number may still overflow a double (e.g. "1e999"),
+        // but RFC 8259 does not allow non-finite numbers.
+        double result = Double.parseDouble(buffer.toString());
+        if (!Double.isFinite(result))
+            throw new IllegalStateException("number out of range in " + source);
+        return result;
+    }
+
+    private static StringBuilder newDoubleBuffer(boolean minus, long magnitude)
+    {
+        StringBuilder buffer = new StringBuilder(32);
+        if (minus)
+            buffer.append('-');
+        buffer.append(Long.toUnsignedString(magnitude));
+        return buffer;
     }
 
     protected void seekTo(char seek, Source source)
@@ -1785,6 +1826,8 @@ public class JSON
                 isCommaNeede = true;
                 continue;
             }
+            if (value instanceof Number n)
+                checkFinite(n);
             if (value instanceof Double d)
             {
                 sb.append(d);
