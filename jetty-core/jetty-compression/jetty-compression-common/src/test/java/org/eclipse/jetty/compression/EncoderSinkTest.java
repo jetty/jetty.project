@@ -14,12 +14,21 @@
 package org.eclipse.jetty.compression;
 
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.jetty.io.Content;
 import org.eclipse.jetty.util.Blocker;
 import org.eclipse.jetty.util.Callback;
+import org.eclipse.jetty.util.FutureCallback;
 import org.junit.jupiter.api.Test;
 
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -29,6 +38,7 @@ import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.Matchers.sameInstance;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class EncoderSinkTest
 {
@@ -63,11 +73,11 @@ public class EncoderSinkTest
     }
 
     @Test
-    public void testAbortBeforeAnyWrite()
+    public void testFailBeforeAnyWrite()
     {
         CountingEncoderSink encoderSink = new CountingEncoderSink((last, byteBuffer, callback) -> callback.succeeded());
 
-        encoderSink.abort(new ArithmeticException());
+        encoderSink.fail(new ArithmeticException());
         assertThat(encoderSink.releaseCounter.get(), is(1));
 
         assertWriteFails(encoderSink);
@@ -76,7 +86,7 @@ public class EncoderSinkTest
     }
 
     @Test
-    public void testAbortBetweenWrites() throws Exception
+    public void testFailBetweenWrites() throws Exception
     {
         CountingEncoderSink encoderSink = new CountingEncoderSink((last, byteBuffer, callback) -> callback.succeeded());
 
@@ -87,7 +97,7 @@ public class EncoderSinkTest
         }
         assertThat(encoderSink.releaseCounter.get(), is(0));
 
-        encoderSink.abort(new ArithmeticException());
+        encoderSink.fail(new ArithmeticException());
         assertThat(encoderSink.releaseCounter.get(), is(1));
 
         assertWriteFails(encoderSink);
@@ -96,18 +106,18 @@ public class EncoderSinkTest
     }
 
     @Test
-    public void testAbortDuringPendingWriteThatSucceeds()
+    public void testFailDuringPendingWriteThatSucceeds()
     {
-        testAbortDuringPendingWrite(true);
+        testFailDuringPendingWrite(true);
     }
 
     @Test
-    public void testAbortDuringPendingWriteThatFails()
+    public void testFailDuringPendingWriteThatFails()
     {
-        testAbortDuringPendingWrite(false);
+        testFailDuringPendingWrite(false);
     }
 
-    private void testAbortDuringPendingWrite(boolean succeedPendingWrite)
+    private void testFailDuringPendingWrite(boolean succeedPendingWrite)
     {
         AtomicReference<Callback> pendingWrite = new AtomicReference<>();
         CountingEncoderSink encoderSink = new CountingEncoderSink((last, byteBuffer, callback) -> pendingWrite.set(callback));
@@ -117,7 +127,7 @@ public class EncoderSinkTest
         assertThat(pendingWrite.get(), notNullValue());
 
         ArithmeticException failure = new ArithmeticException();
-        encoderSink.abort(failure);
+        encoderSink.fail(failure);
         // The write is in progress, the release must wait for it to complete.
         assertThat(encoderSink.releaseCounter.get(), is(0));
         assertThat(writeResult.get(), nullValue());
@@ -128,7 +138,7 @@ public class EncoderSinkTest
             pendingWrite.get().failed(new NegativeArraySizeException());
 
         assertThat(encoderSink.releaseCounter.get(), is(1));
-        // The write callback is failed with the abort cause, even if the pending write succeeded.
+        // The write callback is failed with the failure cause, even if the pending write succeeded.
         assertThat(writeResult.get(), sameInstance(failure));
         if (!succeedPendingWrite)
             assertThat(failure.getSuppressed()[0], instanceOf(NegativeArraySizeException.class));
@@ -139,7 +149,7 @@ public class EncoderSinkTest
     }
 
     @Test
-    public void testAbortAfterLastWrite() throws Exception
+    public void testFailAfterLastWrite() throws Exception
     {
         CountingEncoderSink encoderSink = new CountingEncoderSink((last, byteBuffer, callback) -> callback.succeeded());
 
@@ -150,19 +160,67 @@ public class EncoderSinkTest
         }
         assertThat(encoderSink.releaseCounter.get(), is(1));
 
-        encoderSink.abort(new ArithmeticException());
-        encoderSink.abort(new ArithmeticException());
+        encoderSink.fail(new ArithmeticException());
+        encoderSink.fail(new ArithmeticException());
         assertThat(encoderSink.releaseCounter.get(), is(1));
     }
 
     @Test
-    public void testAbortTwice()
+    public void testFailTwice()
     {
         CountingEncoderSink encoderSink = new CountingEncoderSink((last, byteBuffer, callback) -> callback.succeeded());
 
-        encoderSink.abort(new ArithmeticException());
-        encoderSink.abort(new ArithmeticException());
+        encoderSink.fail(new ArithmeticException());
+        encoderSink.fail(new ArithmeticException());
         assertThat(encoderSink.releaseCounter.get(), is(1));
+    }
+
+    @Test
+    public void testFailConcurrentWithWrites() throws Exception
+    {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try
+        {
+            for (int i = 0; i < 20_000; i++)
+            {
+                CountingEncoderSink encoderSink = new CountingEncoderSink((last, byteBuffer, callback) -> callback.succeeded());
+                List<FutureCallback> writeCallbacks = new ArrayList<>();
+                CountDownLatch writing = new CountDownLatch(1);
+                Future<?> writer = executor.submit(() ->
+                {
+                    writing.countDown();
+                    while (true)
+                    {
+                        FutureCallback writeCallback = new FutureCallback();
+                        writeCallbacks.add(writeCallback);
+                        encoderSink.write(false, ByteBuffer.allocate(16), writeCallback);
+                        // The write callback may be failed by the failing thread a bit later.
+                        if (!writeCallback.isDone() || writeCallback.isFailed())
+                            return;
+                    }
+                });
+                assertTrue(writing.await(5, TimeUnit.SECONDS));
+                encoderSink.fail(new ArithmeticException());
+                writer.get(5, TimeUnit.SECONDS);
+
+                assertThat(encoderSink.releaseCounter.get(), is(1));
+                // Every write callback must be completed, even when fail() raced with the write.
+                for (FutureCallback writeCallback : writeCallbacks)
+                {
+                    try
+                    {
+                        writeCallback.get(5, TimeUnit.SECONDS);
+                    }
+                    catch (ExecutionException ignored)
+                    {
+                    }
+                }
+            }
+        }
+        finally
+        {
+            executor.shutdownNow();
+        }
     }
 
     private static void assertWriteFails(EncoderSink encoderSink)
