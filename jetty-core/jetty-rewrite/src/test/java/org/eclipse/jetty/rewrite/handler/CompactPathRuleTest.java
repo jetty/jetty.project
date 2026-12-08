@@ -37,7 +37,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.allOf;
@@ -255,11 +254,19 @@ public class CompactPathRuleTest extends AbstractRuleTest
 
     /**
      * A request that CompactPathRule rewrites but whose original HttpURI has no violations must
-     * still be rewritten (200), not rejected with 400, when preserveViolations is true.
+     * still be rewritten (200) with the compacted path, not rejected with 400, when
+     * preserveViolations is true. The rewritten URI carries no violations.
      */
     @ParameterizedTest
-    @ValueSource(strings = {"/a/b;x=1", "/a;x=1/b", "/a/./b", "/a/%41/b"})
-    public void testPreserveViolationsWithNoOriginalViolations(String inputPath) throws Exception
+    @CsvSource(delimiter = '|',
+        textBlock = """
+            # inputPath | expectedPath
+            /a/b;x=1    | /a/b;x=1
+            /a;x=1/b    | /a/b
+            /a/./b      | /a/b
+            /a/%41/b    | /a/A/b
+            """)
+    public void testPreserveViolationsWithNoOriginalViolations(String inputPath, String expectedPath) throws Exception
     {
         _httpConfig.setUriCompliance(UriCompliance.UNSAFE);
         CompactPathRule rule = new CompactPathRule();
@@ -270,7 +277,10 @@ public class CompactPathRuleTest extends AbstractRuleTest
             @Override
             public boolean handle(Request request, Response response, Callback callback)
             {
-                Content.Sink.write(response, true, "OK", callback);
+                HttpURI httpURI = request.getHttpURI();
+                response.getHeaders().put("X-Path", httpURI.getPath());
+                response.getHeaders().put("X-HasViolations", Boolean.toString(httpURI.hasViolations()));
+                callback.succeeded();
                 return true;
             }
         });
@@ -283,5 +293,43 @@ public class CompactPathRuleTest extends AbstractRuleTest
 
         HttpTester.Response response = HttpTester.parseResponse(_connector.getResponse(request));
         assertEquals(HttpStatus.OK_200, response.getStatus());
+        assertEquals(expectedPath, response.get("X-Path"));
+        assertEquals("false", response.get("X-HasViolations"));
+    }
+
+    /**
+     * Canonicalizing a decoded path that navigates above root yields a null path; the rule then
+     * rebuilds with path "/" and, with preserveViolations, copies the (empty) violation set. That
+     * rebuild happens outside the try/catch, so it must succeed (200, path "/") rather than throw.
+     */
+    @Test
+    public void testPreserveViolationsNavigateAboveRoot() throws Exception
+    {
+        _httpConfig.setUriCompliance(UriCompliance.UNSAFE);
+        CompactPathRule rule = new CompactPathRule();
+        rule.setDecoding(true);
+        rule.setCanonicalizing(true);
+        rule.setPreserveViolations(true);
+        _rewriteHandler.addRule(rule);
+        start(new Handler.Abstract()
+        {
+            @Override
+            public boolean handle(Request request, Response response, Callback callback)
+            {
+                response.getHeaders().put("X-Path", request.getHttpURI().getPath());
+                callback.succeeded();
+                return true;
+            }
+        });
+
+        String request = """
+            GET /..%3Bx/foo HTTP/1.1
+            Host: localhost
+
+            """;
+
+        HttpTester.Response response = HttpTester.parseResponse(_connector.getResponse(request));
+        assertEquals(HttpStatus.OK_200, response.getStatus());
+        assertEquals("/", response.get("X-Path"));
     }
 }
