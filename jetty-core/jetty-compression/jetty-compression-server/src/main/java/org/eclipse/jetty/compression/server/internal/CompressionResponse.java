@@ -180,11 +180,10 @@ public class CompressionResponse extends Response.Wrapper
                 if (LOG.isDebugEnabled())
                     LOG.debug("compressing {} {}", compression.getEncodingName(), this);
 
-                // Assign the sink before the state, so that reading
-                // the COMPRESSING state also makes the sink visible.
-                state.compareAndSet(State.MIGHT_COMPRESS, State.COMPRESSING);
                 // TODO: pass contentLength (when known) as a hint to newEncoderSink(), so that encoders
                 //  can size their resources accordingly (e.g. zstd's ZstdCompressCtx.setPledgedSrcSize()).
+                // Assign the sink before the state, so that reading
+                // the COMPRESSING state also makes the sink visible.
                 this.encoderSink = compression.newEncoderSink(getWrapped());
                 state.compareAndSet(State.MIGHT_COMPRESS, State.COMPRESSING);
 
@@ -236,11 +235,22 @@ public class CompressionResponse extends Response.Wrapper
             @Override
             public void failed(Throwable x)
             {
-                if (state.get() == State.COMPRESSING)
-                    encoderSink.abort(x);
+                fail(x);
                 super.failed(x);
             }
         };
+    }
+
+    /**
+     * <p>Fails the compressed content, if any, so that the {@link EncoderSink} is released.</p>
+     * <p>This method is idempotent.</p>
+     *
+     * @param failure the cause of the failure
+     */
+    public void fail(Throwable failure)
+    {
+        if (state.get() == State.COMPRESSING)
+            encoderSink.fail(failure);
     }
 
     enum State

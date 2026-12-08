@@ -1348,6 +1348,56 @@ public class CompressionHandlerTest extends AbstractCompressionTest
         // Buffer leaks are checked after the server is stopped.
     }
 
+    @ParameterizedTest
+    @MethodSource("compressions")
+    public void testHandlerThrowsAfterWriteReleasesEncoder(Class<Compression> compressionClass) throws Exception
+    {
+        newCompression(compressionClass);
+        String message = "Hello Jetty!\n".repeat(1000);
+
+        // No ContextHandler between the CompressionHandler and the throwing handler,
+        // so the server fails its own callback, not the one given to the handler.
+        CompressionHandler compressionHandler = new CompressionHandler();
+        compressionHandler.putCompression(compression);
+        CountDownLatch thrownLatch = new CountDownLatch(1);
+        compressionHandler.setHandler(new Handler.Abstract()
+        {
+            @Override
+            public boolean handle(Request request, Response response, Callback callback) throws Exception
+            {
+                response.getHeaders().put(HttpHeader.CONTENT_TYPE, "text/plain;charset=utf-8");
+                FutureCallback writeCallback = new FutureCallback();
+                response.write(false, BufferUtil.toBuffer(message, UTF_8), writeCallback);
+                writeCallback.get();
+                thrownLatch.countDown();
+                throw new QuietException.Exception("test failure");
+            }
+        });
+
+        startServer(compressionHandler);
+
+        URI serverURI = server.getURI();
+        client.getContentDecoderFactories().clear();
+
+        // The response is committed, so it is aborted.
+        try
+        {
+            client.newRequest(serverURI.getHost(), serverURI.getPort())
+                .headers(headers -> headers.put(HttpHeader.ACCEPT_ENCODING, compression.getEncodingName()))
+                .path("/hello")
+                .timeout(5, TimeUnit.SECONDS)
+                .send();
+        }
+        catch (ExecutionException ignored)
+        {
+        }
+
+        assertTrue(thrownLatch.await(5, TimeUnit.SECONDS));
+        if (compression instanceof GzipCompression gzipCompression)
+            await().atMost(5, TimeUnit.SECONDS).until(() -> gzipCompression.getDeflaterPool().getPool().getInUseCount(), is(0));
+        // Buffer leaks are checked after the server is stopped.
+    }
+
     /**
      * Test that Vary: Accept-Encoding header is present even when client does not
      * send Accept-Encoding header, as long as compression is possible for the path/method.
