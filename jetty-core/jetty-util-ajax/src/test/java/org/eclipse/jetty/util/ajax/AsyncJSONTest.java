@@ -49,7 +49,7 @@ public class AsyncJSONTest
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"|", "}", "]", "{]", "[}", "+", ".", "{} []"})
+    @ValueSource(strings = {"|", "}", "]", "{]", "[}", "+", ".", "{} []", "NaN", "-NaN", "Infinity", "-Infinity", "[NaN]", "{\"a\":NaN}"})
     public void testParseInvalidJSON(String json)
     {
         byte[] bytes = json.getBytes(UTF_8);
@@ -147,6 +147,37 @@ public class AsyncJSONTest
         result.add(new Object[]{false, List.of("[1,", "2,3456"), "incomplete JSON", "<>"});
 
         return result;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1e999", "-1e999", "1.0E400", "[1e999]", "{\"value\": 1e999}"})
+    public void testParseOverflowingNumberIsRejected(String json)
+    {
+        byte[] bytes = json.getBytes(UTF_8);
+        AsyncJSON parser = newAsyncJSON();
+
+        // Parse the whole input.
+        assertThrows(IllegalArgumentException.class, () ->
+        {
+            parser.parse(bytes);
+            parser.complete();
+        });
+        assertTrue(parser.isEmpty());
+
+        // Parse byte by byte.
+        assertThrows(IllegalArgumentException.class, () ->
+        {
+            for (byte b : bytes)
+            {
+                parser.parse(new byte[]{b});
+            }
+            parser.complete();
+        });
+        assertTrue(parser.isEmpty());
+
+        // The parser is still usable after the failure.
+        assertTrue(parser.parse("{\"a\":1.5}".getBytes(UTF_8)));
+        assertEquals(Map.of("a", 1.5D), parser.complete());
     }
 
     @ParameterizedTest
@@ -485,6 +516,16 @@ public class AsyncJSONTest
         result.add(new Object[]{"8E+1\t", 80D});
         result.add(new Object[]{"-7E-2 ", -0.07D});
         result.add(new Object[]{"70.5E-1", 7.05D});
+        // Integers at the edges of the long range, and beyond.
+        result.add(new Object[]{"9223372036854775807", Long.MAX_VALUE});
+        result.add(new Object[]{"-9223372036854775808", Long.MIN_VALUE});
+        result.add(new Object[]{"9223372036854775808", 9223372036854775808D});
+        result.add(new Object[]{"-9223372036854775809", -9223372036854775809D});
+        result.add(new Object[]{"18446744073709551616", 18446744073709551616D});
+        result.add(new Object[]{"99999999999999999999", 99999999999999999999D});
+        result.add(new Object[]{"-99999999999999999999", -99999999999999999999D});
+        result.add(new Object[]{"99999999999999999999.5", 99999999999999999999.5D});
+        result.add(new Object[]{"99999999999999999999e2", 99999999999999999999e2D});
 
         return result;
     }
