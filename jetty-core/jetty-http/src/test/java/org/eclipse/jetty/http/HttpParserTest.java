@@ -748,7 +748,7 @@ public class HttpParserTest
                 int fields = expectedFields;
                 parseSplitAtEveryPosition(message, HttpCompliance.RFC9110, maxHeaderBytes, p ->
                 {
-                    assertThat(_bad, is("431"));
+                    assertThat(_bad, is("Request Header Fields Too Large"));
                     assertFalse(_messageCompleted);
                     // Bytes are counted one at a time up to the one that exceeds the limit,
                     // so the failure is on that exact byte and not after a bulk count.
