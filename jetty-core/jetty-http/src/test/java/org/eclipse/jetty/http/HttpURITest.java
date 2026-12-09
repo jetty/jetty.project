@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import org.eclipse.jetty.http.UriCompliance.Violation;
@@ -831,41 +832,61 @@ public class HttpURITest
     public static Stream<Arguments> pathParameterViolationData()
     {
         // A path parameter is part of its segment, so each of these produces the same violation (or
-        // rejection) as its PATH equivalent: the same octet or raw character outside a parameter. These
-        // were reported as inconsistencies on PR #16163. A null expected set means the URI is rejected.
+        // rejection) as its PATH equivalent: the same octet or raw character outside a parameter. A null
+        // expected set means the URI is rejected; otherwise the parameter is stripped from the canonical
+        // path, which is given so the stripping is checked against the violation.
         return Stream.of(
             // a truncated % encoding at the end of a parameter is rejected, as "/path%" and "/path%2" are
-            Arguments.of("/path;a%", null),
-            Arguments.of("/path;a%2", null),
+            Arguments.of("/path;a%", null, null),
+            Arguments.of("/path;a%2", null, null),
+            // a non-hex digit after % is rejected mid-parameter, as "/p%of" is
+            Arguments.of("/p;q=50%off/x", null, null),
+            Arguments.of("/p;%zz/x", null, null),
+            Arguments.of("/p;a%/x", null, null),
             // an encoded NUL in a parameter is rejected, as "/path%00" is
-            Arguments.of("/path;%00/info", null),
+            Arguments.of("/path;%00/info", null, null),
 
             // a malformed or incomplete UTF-8 octet is flagged, as "/path%ff" and "/path%c3" are
-            Arguments.of("/path;%ff/info", EnumSet.of(Violation.BAD_UTF8_ENCODING)),
-            Arguments.of("/path;%c3/info", EnumSet.of(Violation.BAD_UTF8_ENCODING)),
+            Arguments.of("/path;%ff/info", EnumSet.of(Violation.BAD_UTF8_ENCODING), "/path/info"),
+            Arguments.of("/path;%c3/info", EnumSet.of(Violation.BAD_UTF8_ENCODING), "/path/info"),
             // a valid multi-byte UTF-8 octet in a parameter stays clean
-            Arguments.of("/path;%c3%a9/info", EnumSet.noneOf(Violation.class)),
+            Arguments.of("/path;%c3%a9/info", EnumSet.noneOf(Violation.class), "/path/info"),
+            // the UTF-8 of a parameter is also validated when it ends at a '?' or a '#'
+            Arguments.of("/path;%c3?q", EnumSet.of(Violation.BAD_UTF8_ENCODING), "/path"),
+            Arguments.of("/path;%c3#f", EnumSet.of(Violation.BAD_UTF8_ENCODING, Violation.FRAGMENT), "/path"),
+            // UTF-8 state is per parameter: an octet does not continue a sequence from an earlier segment
+            Arguments.of("/a;%c3/b;%a9/c", EnumSet.of(Violation.BAD_UTF8_ENCODING), "/a/b/c"),
+            Arguments.of("/a;%c3%a9/b;x", EnumSet.noneOf(Violation.class), "/a/b"),
+            // nor does a sequence continue across a ';' into another parameter of the same segment
+            Arguments.of("/p;a=%c3;b=%a9/x", EnumSet.of(Violation.BAD_UTF8_ENCODING), "/p/x"),
 
             // raw characters that are both suspicious and illegal in the path are flagged in a parameter too
-            Arguments.of("/path;\\/info", EnumSet.of(Violation.SUSPICIOUS_PATH_CHARACTERS, Violation.ILLEGAL_PATH_CHARACTERS)),
-            Arguments.of("/path;a\\b/info", EnumSet.of(Violation.SUSPICIOUS_PATH_CHARACTERS, Violation.ILLEGAL_PATH_CHARACTERS)),
-            Arguments.of("/path;\u007f/info", EnumSet.of(Violation.SUSPICIOUS_PATH_CHARACTERS, Violation.ILLEGAL_PATH_CHARACTERS)),
-            Arguments.of("/path;\t/info", EnumSet.of(Violation.SUSPICIOUS_PATH_CHARACTERS, Violation.ILLEGAL_PATH_CHARACTERS)),
+            Arguments.of("/path;\\/info", EnumSet.of(Violation.SUSPICIOUS_PATH_CHARACTERS, Violation.ILLEGAL_PATH_CHARACTERS), "/path/info"),
+            Arguments.of("/path;a\\b/info", EnumSet.of(Violation.SUSPICIOUS_PATH_CHARACTERS, Violation.ILLEGAL_PATH_CHARACTERS), "/path/info"),
+            Arguments.of("/path;\u007f/info", EnumSet.of(Violation.SUSPICIOUS_PATH_CHARACTERS, Violation.ILLEGAL_PATH_CHARACTERS), "/path/info"),
+            Arguments.of("/path;\t/info", EnumSet.of(Violation.SUSPICIOUS_PATH_CHARACTERS, Violation.ILLEGAL_PATH_CHARACTERS), "/path/info"),
+            // a raw control other than TAB, likewise
+            Arguments.of("/path;\u0001/info", EnumSet.of(Violation.SUSPICIOUS_PATH_CHARACTERS, Violation.ILLEGAL_PATH_CHARACTERS), "/path/info"),
             // a raw character that is only illegal (not suspicious) in the path, likewise
-            Arguments.of("/path;\"/info", EnumSet.of(Violation.ILLEGAL_PATH_CHARACTERS)),
+            Arguments.of("/path;\"/info", EnumSet.of(Violation.ILLEGAL_PATH_CHARACTERS), "/path/info"),
 
             // an ordinary parameter with no suspicious octets or characters stays clean
-            Arguments.of("/path;jsessionid=12345/info", EnumSet.noneOf(Violation.class))
+            Arguments.of("/path;jsessionid=12345/info", EnumSet.noneOf(Violation.class), "/path/info")
         );
     }
 
     @ParameterizedTest
     @MethodSource("pathParameterViolationData")
-    public void testPathParameterViolations(String input, EnumSet<Violation> expected)
+    public void testPathParameterViolations(String input, EnumSet<Violation> expected, String expectedCanonical)
     {
+        // The builder's path() rejects a '?' or '#', so only a path-only input runs through it as well.
+        boolean pathOnly = input.indexOf('?') < 0 && input.indexOf('#') < 0;
+
         if (expected == null)
         {
             assertThrows(IllegalArgumentException.class, () -> HttpURI.from(input));
+            if (pathOnly)
+                assertThrows(IllegalArgumentException.class, () -> HttpURI.build().path(input));
             return;
         }
 
@@ -873,7 +894,25 @@ public class HttpURITest
         assertThat(input, uri.getViolations(), is(expected));
         // Classifying a parameter octet only records a violation; the parameter is still stripped
         // at the next literal '/', so the canonical path is unchanged.
-        assertThat(input, uri.getCanonicalPath(), is("/path/info"));
+        assertThat(input, uri.getCanonicalPath(), is(expectedCanonical));
+
+        if (pathOnly)
+        {
+            HttpURI built = HttpURI.build().path(input);
+            // The builder returns its violations as a plain Collection, so copy to a Set to compare.
+            assertThat(input, Set.copyOf(built.getViolations()), is(expected));
+            assertThat(input, built.getCanonicalPath(), is(expectedCanonical));
+        }
+    }
+
+    @Test
+    public void testPathParameterIsNotDecoded()
+    {
+        // The encoded octets of a parameter are classified, but getParam() still returns them raw.
+        HttpURI uri = HttpURI.from("/path/info;%c3%a9");
+        assertThat(uri.getParam(), is("%c3%a9"));
+        assertThat(uri.getViolations(), is(EnumSet.noneOf(Violation.class)));
+        assertThat(uri.getCanonicalPath(), is("/path/info"));
     }
 
     public static Stream<Arguments> parseData()
