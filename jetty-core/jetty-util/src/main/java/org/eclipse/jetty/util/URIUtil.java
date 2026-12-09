@@ -1528,6 +1528,8 @@ public final class URIUtil
      *
      * @param path the path to encode
      * @return the returned path with only safe encodings
+     * @throws IllegalArgumentException if the path cannot be decoded, for example a malformed
+     * percent encoding or an unpaired surrogate (raw or percent-u encoded)
      */
     public static String encodePathSafeEncoding(String path)
     {
@@ -1580,7 +1582,7 @@ public final class URIUtil
                                     {
                                         int lo = (0xffff & TypeUtil.parseInt(path, i + 8, 4, 16));
                                         if (!Character.isLowSurrogate((char)lo))
-                                            throw new IllegalArgumentException("Invalid high surrogate in percent-u encoding: " + path);
+                                            throw new IllegalArgumentException("High surrogate not followed by a low surrogate in percent-u encoding: " + path);
                                         encodeCodepoint(Character.toCodePoint((char)cp, (char)lo), builder);
                                         consumed = 12;
                                     }
@@ -1640,6 +1642,12 @@ public final class URIUtil
                 }
                 else if (mustBeEncoded(codepoint))
                 {
+                    // A raw unpaired surrogate (codePointAt returns the surrogate itself) cannot be
+                    // encoded as UTF-8; it would otherwise become '?' (0x3F). Reject it, matching
+                    // the percent-u surrogate policy above. A valid supplementary codepoint is
+                    // >= 0x10000 and so never lands in the surrogate range here.
+                    if (codepoint >= Character.MIN_SURROGATE && codepoint <= Character.MAX_SURROGATE)
+                        throw new IllegalArgumentException("Unpaired surrogate in path: " + path);
                     if (builder == null)
                     {
                         builder = new Utf8StringBuilder(path.length());

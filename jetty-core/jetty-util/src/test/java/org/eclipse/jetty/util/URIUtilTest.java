@@ -617,11 +617,15 @@ public class URIUtilTest
             // a high surrogate followed by something other than a low surrogate
             Arguments.of("/%uD83D%u0041/x"),
             // a lone low surrogate, percent-u encoded, with no preceding high surrogate
-            Arguments.of("/%uDE00/x")
+            Arguments.of("/%uDE00/x"),
+            // a raw (literal) lone high surrogate, rejected the same as the percent-u form
+            Arguments.of("/\uD83D/x"),
+            // a raw (literal) lone low surrogate
+            Arguments.of("/\uDE00/x")
         );
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "[{index}]")
     @MethodSource("encodePathSafeEncodingThrowsSource")
     public void testEncodePathSafeEncodingThrows(String input)
     {
