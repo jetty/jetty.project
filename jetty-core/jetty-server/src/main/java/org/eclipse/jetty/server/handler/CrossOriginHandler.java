@@ -95,7 +95,7 @@ public class CrossOriginHandler extends Handler.Wrapper
      * such as cookies or authentication headers.</p>
      * <p>For example, when the cross server allows credentials to be included, cross-origin
      * requests will contain cookies, otherwise they will not.</p>
-     * <p>The default is {@code true}.</p>
+     * <p>The default is {@code false}.</p>
      *
      * @param allow whether the cross server allows cross-origin requests to include credentials
      */
