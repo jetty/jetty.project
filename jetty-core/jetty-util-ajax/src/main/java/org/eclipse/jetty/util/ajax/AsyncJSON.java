@@ -465,7 +465,7 @@ public class AsyncJSON
                 {
                     case NUMBER:
                     {
-                        Number value = numberBuilder.value();
+                        Number value = numberValue(BufferUtil.EMPTY_BUFFER);
                         stack.pop();
                         stack.peek().value(value);
                         break;
@@ -757,13 +757,22 @@ public class AsyncJSON
                     break;
                 default:
                     buffer.position(buffer.position() - 1);
-                    Number value = numberBuilder.value();
+                    Number value = numberValue(buffer);
                     stack.pop();
                     stack.peek().value(value);
                     return true;
             }
         }
         return false;
+    }
+
+    private Number numberValue(ByteBuffer buffer)
+    {
+        Number value = numberBuilder.value();
+        // RFC 8259 does not allow non-finite numbers.
+        if (value instanceof Double d && !Double.isFinite(d))
+            throw newInvalidJSON(buffer, "number out of range");
+        return value;
     }
 
     private boolean parseString(ByteBuffer buffer)
@@ -1432,9 +1441,36 @@ public class AsyncJSON
         private void appendDigit(byte b)
         {
             if (integer == 0)
+            {
                 builder.append((char)b);
+            }
             else
-                value = value * 10 + (b - '0');
+            {
+                int digit = b - '0';
+                // The magnitude is accumulated as an unsigned long,
+                // so that it can reach 2^63 for Long.MIN_VALUE.
+                long limit = integer < 0 ? Long.MIN_VALUE : Long.MAX_VALUE;
+                if (Long.compareUnsigned(value, Long.divideUnsigned(limit - digit, 10)) > 0)
+                {
+                    // Too large for a long, parse it as a double.
+                    toNonInteger();
+                    builder.append((char)b);
+                }
+                else
+                {
+                    value = value * 10 + digit;
+                }
+            }
+        }
+
+        private void toNonInteger()
+        {
+            if (builder == null)
+                builder = new StringBuilder(32);
+            if (integer == -1)
+                builder.append('-');
+            integer = 0;
+            builder.append(Long.toUnsignedString(value));
         }
 
         private boolean appendAlpha(byte b)
@@ -1450,12 +1486,7 @@ public class AsyncJSON
             }
             else
             {
-                if (builder == null)
-                    builder = new StringBuilder(16);
-                if (integer == -1)
-                    builder.append('-');
-                integer = 0;
-                builder.append(value);
+                toNonInteger();
                 builder.append((char)b);
                 return true;
             }

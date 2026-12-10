@@ -18,8 +18,10 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.lang.reflect.Array;
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
@@ -29,6 +31,7 @@ import org.eclipse.jetty.util.ajax.JSON.Output;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -62,7 +65,6 @@ public class JSONTest
         "map" : {"a":-1.0e2}  ,
         "array" : ["a",-1.0e2,[],null,true,false]  ,
         "w0":{"class":"org.eclipse.jetty.util.ajax.JSONTest$Woggle","name":"woggle0","nested":{"class":"org.eclipse.jetty.util.ajax.JSONTest$Woggle","name":"woggle1","nested":null,"number":-101},"number":100},
-        "NaN": NaN,
         "undefined": undefined,
         }
         """;
@@ -143,8 +145,6 @@ public class JSONTest
         assertInstanceOf(Woggle.class, map.get("w0"));
         assertInstanceOf(Woggle.class, ((Woggle)map.get("w0")).nested);
         assertEquals(-101, ((Woggle)map.get("w0")).nested.number);
-        assertTrue(map.containsKey("NaN"));
-        assertNull(map.get("NaN"));
         assertTrue(map.containsKey("undefined"));
         assertNull(map.get("undefined"));
     }
@@ -286,6 +286,91 @@ public class JSONTest
         String string = json.toJSON(new Object[]{bd});
         obj = Array.get(json.fromJSON(string), 0);
         assertInstanceOf(Double.class, obj);
+    }
+
+    @ParameterizedTest
+    @ValueSource(doubles = {Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY})
+    public void testGenerateNonFiniteDoubleIsRejected(double value)
+    {
+        assertThrows(IllegalArgumentException.class, () -> json.toJSON(value));
+        assertThrows(IllegalArgumentException.class, () -> json.toJSON((float)value));
+        assertThrows(IllegalArgumentException.class, () -> json.toJSON(Map.of("value", value)));
+        assertThrows(IllegalArgumentException.class, () -> json.toJSON(new Object[]{value}));
+        assertThrows(IllegalArgumentException.class, () -> json.toJSON(new double[]{value}));
+        JSON.Convertible convertible = new JSON.Convertible()
+        {
+            @Override
+            public void toJSON(Output out)
+            {
+                out.add("value", value);
+            }
+
+            @Override
+            public void fromJSON(Map<String, Object> object)
+            {
+            }
+        };
+        assertThrows(IllegalArgumentException.class, () -> json.toJSON(convertible));
+        HashMap<String, Object> map = new HashMap<>();
+        map.put("value", value);
+        assertThrows(IllegalArgumentException.class, () -> json.toJSON(map, "  "));
+        map.put("value", (float)value);
+        assertThrows(IllegalArgumentException.class, () -> json.toJSON(map, "  "));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1e999", "-1e999", "1.0E400", "[1e999]", "{\"value\": 1e999}"})
+    public void testParseOverflowingNumberIsRejected(String input)
+    {
+        assertThrows(IllegalStateException.class, () -> json.fromJSON(input));
+        assertThrows(IllegalStateException.class, () -> json.fromJSON(new StringReader(input)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"NaN", "-NaN", "Infinity", "-Infinity", "[NaN]", "{\"value\": NaN}", "{\"value\": Infinity}"})
+    public void testParseNonFiniteLiteralIsRejected(String input)
+    {
+        assertThrows(IllegalStateException.class, () -> json.fromJSON(input));
+        assertThrows(IllegalStateException.class, () -> json.fromJSON(new StringReader(input)));
+    }
+
+    public static List<Object[]> integerBoundaries()
+    {
+        List<Object[]> result = new ArrayList<>();
+        // Integers at the edges of the long range, and beyond.
+        result.add(new Object[]{"9223372036854775807", Long.MAX_VALUE});
+        result.add(new Object[]{"-9223372036854775808", Long.MIN_VALUE});
+        result.add(new Object[]{"9223372036854775808", 9223372036854775808D});
+        result.add(new Object[]{"-9223372036854775809", -9223372036854775809D});
+        result.add(new Object[]{"18446744073709551616", 18446744073709551616D});
+        result.add(new Object[]{"99999999999999999999", 99999999999999999999D});
+        result.add(new Object[]{"-99999999999999999999", -99999999999999999999D});
+        result.add(new Object[]{"99999999999999999999.5", 99999999999999999999.5D});
+        result.add(new Object[]{"99999999999999999999e2", 99999999999999999999e2D});
+        return result;
+    }
+
+    @ParameterizedTest(name = "[{index}] {0} -> {1}")
+    @MethodSource("integerBoundaries")
+    public void testParseIntegerBoundaries(String input, Number expected)
+    {
+        assertEquals(expected, json.fromJSON(input));
+        assertEquals(expected, json.fromJSON(new StringReader(input)));
+        assertArrayEquals(new Object[]{expected, 1L}, (Object[])json.fromJSON("[" + input + ",1]"));
+    }
+
+    @Test
+    public void testLongRoundTrip()
+    {
+        Map<String, Object> data = Map.of("max", Long.MAX_VALUE, "min", Long.MIN_VALUE);
+        assertEquals(data, json.fromJSON(json.toJSON(data)));
+    }
+
+    @Test
+    public void testFiniteDoubleRoundTrip()
+    {
+        Map<String, Object> data = Map.of("max", Double.MAX_VALUE, "min", -Double.MAX_VALUE, "tiny", Double.MIN_VALUE);
+        assertEquals(data, json.fromJSON(json.toJSON(data)));
     }
 
     @Test
@@ -528,7 +613,6 @@ public class JSONTest
             assertEquals("  \"name\": \"fred\", ", reader.readLine());
             assertEquals("  \"w0\": woggle0<<woggle1<<null>>-101>>100, ", reader.readLine());
             assertEquals("  \"onehundred\": 100, ", reader.readLine());
-            assertEquals("  \"NaN\": null, ", reader.readLine());
             assertEquals("  \"map\": {", reader.readLine());
             assertEquals("    \"a\": -100.0", reader.readLine());
             assertEquals("  }, ", reader.readLine());
