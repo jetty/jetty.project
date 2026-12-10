@@ -719,7 +719,7 @@ public class ResourceServlet extends HttpServlet
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException
     {
-        // A forwarded or included POST is served as a GET rather than rejected with a 405; the ERROR case is defensive, as error dispatches are already GET.
+        // ERROR is unreachable, as Dispatcher.ErrorRequest reports GET; it is kept in case that changes.
         switch (req.getDispatcherType())
         {
             case ERROR, FORWARD, INCLUDE -> doGet(req, resp);

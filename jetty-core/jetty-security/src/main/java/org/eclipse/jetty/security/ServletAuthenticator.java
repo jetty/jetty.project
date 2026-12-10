@@ -24,6 +24,10 @@ import org.eclipse.jetty.util.Callback;
  * <p>For a request it defers, the {@link SecurityHandler} instead passes its decision in the
  * {@link #MUST_VALIDATE_KEY} and {@link #CONSTRAINT_KEY} request attributes, and the servlet layer
  * authenticates the request.</p>
+ * <p>An implementation must be a
+ * {@link org.eclipse.jetty.security.authentication.LoginAuthenticator LoginAuthenticator}, or the
+ * {@link SecurityHandler} does not start: without one there is no deferred state, so the Servlet API
+ * {@code login}, {@code logout} and {@code authenticate} methods fail for an unauthenticated request.</p>
  */
 public interface ServletAuthenticator extends Authenticator
 {

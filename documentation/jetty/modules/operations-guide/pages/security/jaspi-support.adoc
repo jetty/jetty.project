@@ -46,6 +46,13 @@ and so choose the caller principal and the roles that context sees.
 Do not enable a `jaspi` module on a server hosting web applications that do not trust each other.
 ====
 
+[CAUTION]
+====
+In EE10 and later the security check for a JASPI context runs at the servlet layer rather than in the `SecurityHandler`.
+A handler placed between the `SecurityHandler` and the `ServletHandler` that answers the request itself is therefore served without that check.
+`ServletContextHandler.insertHandler` cannot produce that arrangement, as it links inserted handlers above the `SecurityHandler`, but calling `insertHandler` on the `SecurityHandler` itself does.
+====
+
 [[configuration]]
 == Configuration
 

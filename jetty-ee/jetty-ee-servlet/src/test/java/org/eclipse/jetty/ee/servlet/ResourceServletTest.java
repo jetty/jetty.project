@@ -416,6 +416,38 @@ public class ResourceServletTest
     }
 
     @Test
+    public void testPostErrorPage() throws Exception
+    {
+        Files.writeString(docRoot.resolve("error.txt"), "the error page", UTF_8);
+        context.addServlet(ResourceServlet.class, "/static/*");
+        context.addServlet(new ServletHolder(new HttpServlet()
+        {
+            @Override
+            protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException
+            {
+                resp.sendError(HttpStatus.INTERNAL_SERVER_ERROR_500);
+            }
+        }), "/fail");
+
+        ErrorPageErrorHandler errorHandler = new ErrorPageErrorHandler();
+        errorHandler.addErrorPage(HttpStatus.INTERNAL_SERVER_ERROR_500, "/static/error.txt");
+        context.setErrorHandler(errorHandler);
+
+        String rawResponse = connector.getResponse("""
+            POST /context/fail HTTP/1.1\r
+            Host: local\r
+            Connection: close\r
+            Content-Length: 5\r
+            \r
+            abcde
+            """);
+        HttpTester.Response response = HttpTester.parseResponse(rawResponse);
+        // The error dispatch is presented as a GET, so the error page is served rather than 405'd.
+        assertThat(response.toString(), response.getStatus(), is(HttpStatus.INTERNAL_SERVER_ERROR_500));
+        assertThat(response.toString(), response.getContent(), is("the error page"));
+    }
+
+    @Test
     public void testTrace() throws Exception
     {
         context.addServlet(ResourceServlet.class, "/");

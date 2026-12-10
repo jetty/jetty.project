@@ -401,6 +401,11 @@ public abstract class SecurityHandler extends Handler.Wrapper implements Configu
         // Only the servlet layer calls validateServletRequest, so a layer that does not validate this handler's requests would leave its deferred requests unvalidated.
         if (_authenticator instanceof ServletAuthenticator)
         {
+            if (!(_authenticator instanceof LoginAuthenticator))
+                throw new IllegalStateException(("%s has a ServletAuthenticator that is not a LoginAuthenticator, so it leaves no deferred state " +
+                    "on the request, and the Servlet API login, logout and authenticate methods fail for an unauthenticated request. " +
+                    "A ServletAuthenticator must be a LoginAuthenticator.").formatted(this));
+
             ContextHandler contextHandler = ContextHandler.getCurrentContextHandler();
             if (!(contextHandler instanceof ServletAuthenticator.Validator validator && validator.validatesRequestsFor(this)))
             {

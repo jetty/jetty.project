@@ -150,7 +150,11 @@ public class DefaultAuthConfigFactory extends AuthConfigFactory
             if ((layer == null || layer.equals(key.layer())) && (appContext == null || appContext.equals(key.appContext())))
             {
                 if (entry.getValue().remove(listener))
+                {
                     registrationIds.add(getKey(key.layer(), key.appContext()));
+                    // Atomically, so that a listener attached concurrently is not dropped with the key.
+                    _listeners.computeIfPresent(key, (k, listeners) -> listeners.isEmpty() ? null : listeners);
+                }
             }
         }
 

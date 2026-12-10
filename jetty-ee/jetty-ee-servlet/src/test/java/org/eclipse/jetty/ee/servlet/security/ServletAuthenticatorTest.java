@@ -47,7 +47,6 @@ import org.eclipse.jetty.logging.JettyLogger;
 import org.eclipse.jetty.logging.StacklessLogging;
 import org.eclipse.jetty.logging.StdErrAppender;
 import org.eclipse.jetty.security.AuthenticationState;
-import org.eclipse.jetty.security.Authenticator;
 import org.eclipse.jetty.security.Constraint;
 import org.eclipse.jetty.security.SecurityHandler;
 import org.eclipse.jetty.security.ServerAuthException;
@@ -162,6 +161,35 @@ public class ServletAuthenticatorTest
         // The attributes the SecurityHandler passed the decision in are consumed by the security check.
         assertThat(response, containsString("mustValidate=null"));
         assertThat(response, containsString("constraint=null"));
+    }
+
+    @Test
+    public void testHandlerAnsweringBeforeTheServletLayerIsNotValidated() throws Exception
+    {
+        _contextHandler.setSecurityHandler(_securityHandler);
+        // SecurityHandler does not override insertHandler, so this inserts below it rather than above.
+        _securityHandler.insertHandler(new Handler.Wrapper()
+        {
+            @Override
+            public boolean handle(Request request, Response response, Callback callback)
+            {
+                // The deferral attribute proves the SecurityHandler ran, so this handler is below it.
+                _events.add("deferredTo=" + request.getAttribute(ServletAuthenticator.MUST_VALIDATE_KEY));
+                _events.add("answeredBeforeTheServletLayer");
+                callback.succeeded();
+                return true;
+            }
+        });
+        _server.setHandler(countCompletions(_contextHandler));
+        _server.start();
+
+        String response = _connector.getResponse("GET /private/info HTTP/1.0\r\n\r\n");
+        assertThat(response, containsString("HTTP/1.1 200 OK"));
+
+        awaitRequestCompleted();
+
+        // Constrained, unauthenticated, and served anyway: the authenticator is never consulted.
+        assertThat(_events, contains("deferredTo=true", "answeredBeforeTheServletLayer"));
     }
 
     @Test
@@ -590,7 +618,7 @@ public class ServletAuthenticatorTest
         }
     }
 
-    private class TestServletAuthenticator implements Authenticator, ServletAuthenticator
+    private class TestServletAuthenticator extends LoginAuthenticator implements ServletAuthenticator
     {
         @Override
         public void setConfiguration(Configuration configuration)
@@ -606,7 +634,11 @@ public class ServletAuthenticatorTest
         @Override
         public AuthenticationState validateRequest(Request request, Response response, Callback callback)
         {
-            throw new IllegalStateException("not called by the SecurityHandler");
+            if (!AuthenticationState.Deferred.isDeferred(response))
+                throw new IllegalStateException("not called by the SecurityHandler");
+
+            // The deferred state undeferred by getUserPrincipal: this authenticator knows of no user other than the one it named before the dispatch.
+            return null;
         }
 
         @Override

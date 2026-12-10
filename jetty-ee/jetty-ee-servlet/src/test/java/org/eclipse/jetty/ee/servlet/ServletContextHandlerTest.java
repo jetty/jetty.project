@@ -91,6 +91,7 @@ import org.eclipse.jetty.security.Authenticator;
 import org.eclipse.jetty.security.Constraint;
 import org.eclipse.jetty.security.SecurityHandler;
 import org.eclipse.jetty.security.ServletAuthenticator;
+import org.eclipse.jetty.security.authentication.LoginAuthenticator;
 import org.eclipse.jetty.server.Handler;
 import org.eclipse.jetty.server.LocalConnector;
 import org.eclipse.jetty.server.Request;
@@ -709,7 +710,7 @@ public class ServletContextHandlerTest
      * Only the servlet layer calls a {@link ServletAuthenticator}, so a {@link SecurityHandler}
      * with one defers the requests of the context it starts in.
      */
-    private static class TestServletAuthenticator implements ServletAuthenticator
+    private static class TestServletAuthenticator extends LoginAuthenticator implements ServletAuthenticator
     {
         @Override
         public void setConfiguration(Authenticator.Configuration configuration)

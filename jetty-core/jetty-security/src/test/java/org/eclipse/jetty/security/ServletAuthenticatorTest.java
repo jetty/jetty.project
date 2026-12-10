@@ -16,7 +16,9 @@ package org.eclipse.jetty.security;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.eclipse.jetty.security.authentication.LoginAuthenticator;
 import org.eclipse.jetty.server.Handler;
+import org.eclipse.jetty.server.HttpConfiguration;
 import org.eclipse.jetty.server.LocalConnector;
 import org.eclipse.jetty.server.Request;
 import org.eclipse.jetty.server.Response;
@@ -109,6 +111,39 @@ public class ServletAuthenticatorTest
     }
 
     @Test
+    public void testForbiddenIsRejectedWithoutReachingTheServletLayer() throws Exception
+    {
+        _securityHandler.put("/forbidden/*", Constraint.FORBIDDEN);
+        _securityHandler.setAuthenticator(new TestServletAuthenticator());
+        startServer(true);
+
+        String response = _connector.getResponse("GET /ctx/forbidden/info HTTP/1.0\r\n\r\n");
+        assertThat(response, containsString("HTTP/1.1 403 Forbidden"));
+
+        // isAuthorized answers true for FORBIDDEN, so a deferred one is authorized for any caller it authenticates.
+        assertThat(_validateRequests.get(), is(0));
+        assertThat(_mustValidateAttribute.get(), is(nullValue()));
+        assertThat(_constraintAttribute.get(), is(nullValue()));
+    }
+
+    @Test
+    public void testSecureTransportIsEnforcedWithoutReachingTheServletLayer() throws Exception
+    {
+        _connector.getConnectionFactory(HttpConfiguration.ConnectionFactory.class).getHttpConfiguration().setSecurePort(8443);
+        _securityHandler.put("/secure/*", Constraint.SECURE_TRANSPORT);
+        _securityHandler.setAuthenticator(new TestServletAuthenticator());
+        startServer(true);
+
+        String response = _connector.getResponse("GET /ctx/secure/info HTTP/1.0\r\n\r\n");
+        assertThat(response, containsString("HTTP/1.1 302 Found"));
+
+        // The servlet layer never re-applies the transport constraint, so deferring one would drop it.
+        assertThat(_validateRequests.get(), is(0));
+        assertThat(_mustValidateAttribute.get(), is(nullValue()));
+        assertThat(_constraintAttribute.get(), is(nullValue()));
+    }
+
+    @Test
     public void testUnconstrainedRequestIsAlsoPassedToTheServletLayer() throws Exception
     {
         _securityHandler.setAuthenticator(new TestServletAuthenticator());
@@ -176,6 +211,17 @@ public class ServletAuthenticatorTest
     }
 
     @Test
+    public void testAServletAuthenticatorThatIsNotALoginAuthenticatorDoesNotStart()
+    {
+        _securityHandler.setAuthenticator(new NotALoginServletAuthenticator());
+
+        // Without a LoginAuthenticator there is no deferred state for the servlet layer to log in with.
+        Throwable failure = assertThrows(Throwable.class, () -> startServer(true));
+        assertThat(failure.getMessage(), containsString("is not a LoginAuthenticator"));
+        assertThat(_server.isStarted(), is(false));
+    }
+
+    @Test
     public void testConstrainedRequestWithoutTheGateIsUnchanged() throws Exception
     {
         _securityHandler.setAuthenticator(new TestAuthenticator());
@@ -240,7 +286,39 @@ public class ServletAuthenticatorTest
         }
     }
 
-    private class TestServletAuthenticator extends TestAuthenticator implements ServletAuthenticator
+    private class TestServletAuthenticator extends LoginAuthenticator implements ServletAuthenticator
+    {
+        @Override
+        public void setConfiguration(Configuration configuration)
+        {
+        }
+
+        @Override
+        public String getAuthenticationType()
+        {
+            return "TEST";
+        }
+
+        @Override
+        public AuthenticationState validateRequest(Request request, Response response, Callback callback)
+        {
+            _validateRequests.incrementAndGet();
+            return null;
+        }
+
+        @Override
+        public AuthenticationState validateServletRequest(Request request, Response response, boolean mandatory)
+        {
+            throw new IllegalStateException("not called by the SecurityHandler");
+        }
+
+        @Override
+        public void secureResponse(Request request, Response response)
+        {
+        }
+    }
+
+    private class NotALoginServletAuthenticator extends TestAuthenticator implements ServletAuthenticator
     {
         @Override
         public AuthenticationState validateServletRequest(Request request, Response response, boolean mandatory)
