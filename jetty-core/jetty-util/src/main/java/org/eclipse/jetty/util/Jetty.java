@@ -15,6 +15,7 @@ package org.eclipse.jetty.util;
 
 import java.io.InputStream;
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.Properties;
 
 import org.slf4j.Logger;
@@ -84,10 +85,10 @@ public class Jetty
         {
             if (StringUtil.isBlank(timestamp))
                 return "unknown";
-            long epochMillis = Long.parseLong(timestamp);
-            return Instant.ofEpochMilli(epochMillis).toString();
+            // the build writes the git commit time here, e.g. 2026-12-01T10:15:30Z
+            return Instant.parse(timestamp).toString();
         }
-        catch (NumberFormatException e)
+        catch (DateTimeParseException e)
         {
             if (LOG.isTraceEnabled())
                 LOG.trace("IGNORED", e);
