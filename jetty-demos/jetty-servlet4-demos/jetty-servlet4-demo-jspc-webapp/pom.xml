@@ -95,6 +95,28 @@
         <plugins>
           <plugin>
             <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-antrun-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>fixed-webapp-time</id>
+                <goals>
+                  <goal>run</goal>
+                </goals>
+                <phase>process-resources</phase>
+                <configuration>
+                  <target>
+                    <!-- jspc writes the tld and tag file times into the generated servlets,
+                         and the copied webapp gets new times on every build -->
+                    <touch datetime="${project.build.outputTimestamp}" pattern="yyyy-MM-dd'T'HH:mm:ssXXX">
+                      <fileset dir="${project.build.directory}/webapp"/>
+                    </touch>
+                  </target>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
             <artifactId>maven-war-plugin</artifactId>
             <configuration>
               <packagingExcludes>**/*.jsp</packagingExcludes>
@@ -112,6 +134,10 @@
                   <goal>jspc</goal>
                 </goals>
                 <configuration>
+                  <!-- one compile thread so the generated web.xml keeps the same order -->
+                  <jspc>
+                    <threadCount>1</threadCount>
+                  </jspc>
                   <keepSources>true</keepSources>
                   <webAppSourceDirectory>${project.build.directory}/webapp</webAppSourceDirectory>
                   <webXml>${project.build.directory}/webapp/WEB-INF/web.xml</webXml>

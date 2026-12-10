@@ -139,6 +139,10 @@
                   <goal>jspc</goal>
                 </goals>
                 <configuration>
+                  <!-- one compile thread so the generated web.xml keeps the same order -->
+                  <jspc>
+                    <threadCount>1</threadCount>
+                  </jspc>
                   <keepSources>true</keepSources>
                   <!-- example configuration
                    <includes>**/*.foo</includes>
