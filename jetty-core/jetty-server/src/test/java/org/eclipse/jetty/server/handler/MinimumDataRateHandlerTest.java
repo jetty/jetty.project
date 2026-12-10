@@ -13,11 +13,13 @@
 
 package org.eclipse.jetty.server.handler;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.jetty.http.HttpStatus;
@@ -29,12 +31,16 @@ import org.eclipse.jetty.server.Request;
 import org.eclipse.jetty.server.Response;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.util.Callback;
+import org.eclipse.jetty.util.component.LifeCycle;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -57,7 +63,7 @@ public class MinimumDataRateHandlerTest
     @AfterEach
     public void dispose() throws Exception
     {
-        server.stop();
+        LifeCycle.stop(server);
     }
 
     @Test
@@ -318,12 +324,15 @@ public class MinimumDataRateHandlerTest
     public void testMinimumDataWriteRateWithSingleLastWrite() throws Exception
     {
         long minimumWriteRate = 1200;
+        AtomicReference<LocalConnector.LocalEndPoint> endPointRef = new AtomicReference<>();
         AtomicReference<Throwable> writeFailureRef = new AtomicReference<>();
-        CountDownLatch writeCompleteLatch = new CountDownLatch(1);
-        start(new Handler.Wrapper(new MinimumDataRateHandler(new Handler.Abstract()
+        AtomicReference<Boolean> writePendingRef = new AtomicReference<>();
+        AtomicInteger writeFailures = new AtomicInteger();
+        CountDownLatch writeFailureLatch = new CountDownLatch(1);
+        start(new MinimumDataRateHandler(new Handler.Abstract()
         {
             @Override
-            public boolean handle(Request request, Response response, Callback callback) throws Exception
+            public boolean handle(Request request, Response response, Callback callback)
             {
                 // Perform a single last write that takes too long to complete.
                 response.write(true, ByteBuffer.allocate(1000), new Callback.Nested(callback)
@@ -331,14 +340,262 @@ public class MinimumDataRateHandlerTest
                     @Override
                     public void failed(Throwable x)
                     {
+                        // The write must not be pending anymore when its
+                        // callback is failed, so the buffer can be recycled.
+                        writeFailures.incrementAndGet();
+                        writePendingRef.compareAndSet(null, endPointRef.get().getWriteFlusher().isPending());
+                        writeFailureRef.compareAndSet(null, x);
+                        writeFailureLatch.countDown();
                         super.failed(x);
+                    }
+                });
+                return true;
+            }
+        }, 0, minimumWriteRate));
+
+        // Bound the output to simulate TCP congestion.
+        try (LocalConnector.LocalEndPoint endPoint = connector.connect(256))
+        {
+            endPointRef.set(endPoint);
+            endPoint.addInput("""
+                GET / HTTP/1.1\r
+                Host: localhost\r
+                \r
+                """);
+
+            assertTrue(writeFailureLatch.await(5, TimeUnit.SECONDS));
+            assertThat(writeFailureRef.get().getMessage(), containsString("write rate is too low"));
+            assertFalse(writePendingRef.get());
+            // The response has been aborted.
+            endPoint.waitUntilClosed();
+            assertFalse(endPoint.isOpen());
+            // The write callback has been completed only once.
+            assertEquals(1, writeFailures.get());
+        }
+    }
+
+    @Test
+    public void testMinimumDataReadRateIsPerRequest() throws Exception
+    {
+        long minimumReadRate = 1200;
+        start(new MinimumDataRateHandler(new ReadAllHandler(), minimumReadRate, 0));
+
+        // A first request uploads a large content quickly.
+        int fastLength = 64 * 1024;
+        String fastRequest = """
+            POST / HTTP/1.1\r
+            Host: localhost\r
+            Content-Length: %d\r
+            \r
+            """.formatted(fastLength);
+        try (LocalConnector.LocalEndPoint endPoint = connector.executeRequest(fastRequest))
+        {
+            endPoint.addInput(ByteBuffer.allocate(fastLength));
+            ByteBuffer byteBuffer = endPoint.waitForResponse(false, 5, TimeUnit.SECONDS);
+            assertNotNull(byteBuffer);
+            HttpTester.Response response = HttpTester.parseResponse(byteBuffer);
+            assertThat(response.getStatus(), is(HttpStatus.OK_200));
+        }
+
+        // A second request uploads slowly; the bytes read by the
+        // first request must not count towards its read rate.
+        String slowRequest = """
+            POST / HTTP/1.1\r
+            Host: localhost\r
+            Content-Length: 1000\r
+            \r
+            """;
+        try (LocalConnector.LocalEndPoint endPoint = connector.executeRequest(slowRequest))
+        {
+            // Send 10 byte every 10 ms, should avg to ~1000
+            // bytes/s, which is below the minimum read rate.
+            for (int i = 0; i < 100; ++i)
+            {
+                Thread.sleep(10);
+                endPoint.addInput(ByteBuffer.allocate(10));
+            }
+
+            ByteBuffer byteBuffer = endPoint.waitForResponse(false, 5, TimeUnit.SECONDS);
+            assertNotNull(byteBuffer);
+            HttpTester.Response response = HttpTester.parseResponse(byteBuffer);
+            assertThat(response.getStatus(), is(HttpStatus.INTERNAL_SERVER_ERROR_500));
+            assertThat(response.getContent(), containsString("read rate is too low"));
+        }
+    }
+
+    @Test
+    public void testMinimumDataWriteRateIsPerRequest() throws Exception
+    {
+        long minimumWriteRate = 1200;
+        int fastLength = 64 * 1024;
+        AtomicReference<Throwable> writeFailureRef = new AtomicReference<>();
+        start(new MinimumDataRateHandler(new Handler.Abstract.NonBlocking()
+        {
+            @Override
+            public boolean handle(Request request, Response response, Callback callback)
+            {
+                if ("/fast".equals(Request.getPathInContext(request)))
+                {
+                    response.write(true, ByteBuffer.allocate(fastLength), callback);
+                    return true;
+                }
+
+                write(response, 0, new Callback.Nested(callback)
+                {
+                    @Override
+                    public void failed(Throwable x)
+                    {
                         writeFailureRef.set(x);
+                        super.failed(x);
+                    }
+                });
+                return true;
+            }
+
+            private void write(Response response, int counter, Callback callback)
+            {
+                try
+                {
+                    // Write 10 bytes every 10 ms, should avg ~1000 bytes/s.
+                    Thread.sleep(10);
+
+                    if (counter < 100)
+                        response.write(false, ByteBuffer.allocate(10), Callback.from(() -> write(response, counter + 1, callback), callback::failed));
+                    else
+                        response.write(true, ByteBuffer.allocate(0), callback);
+                }
+                catch (InterruptedException x)
+                {
+                    callback.failed(x);
+                }
+            }
+        }, 0, minimumWriteRate));
+
+        // A first request downloads a large content quickly.
+        String fastRequest = """
+            GET /fast HTTP/1.1\r
+            Host: localhost\r
+            \r
+            """;
+        try (LocalConnector.LocalEndPoint endPoint = connector.executeRequest(fastRequest))
+        {
+            ByteBuffer byteBuffer = endPoint.waitForResponse(false, 5, TimeUnit.SECONDS);
+            assertNotNull(byteBuffer);
+            HttpTester.Response response = HttpTester.parseResponse(byteBuffer);
+            assertThat(response.getStatus(), is(HttpStatus.OK_200));
+            assertThat(response.getContentBytes().length, is(fastLength));
+        }
+
+        // A second request downloads slowly; the bytes written by the
+        // first request must not count towards its write rate.
+        String slowRequest = """
+            GET /slow HTTP/1.1\r
+            Host: localhost\r
+            \r
+            """;
+        try (LocalConnector.LocalEndPoint endPoint = connector.executeRequest(slowRequest))
+        {
+            ByteBuffer byteBuffer = endPoint.waitForResponse(false, 5, TimeUnit.SECONDS);
+            assertNotNull(byteBuffer);
+            String response = StandardCharsets.UTF_8.decode(byteBuffer.slice()).toString();
+            assertThat(response, containsString("HTTP/1.1 200 OK"));
+            // Cannot parse a full response, since it has been interrupted.
+            assertNull(HttpTester.parseResponse(byteBuffer));
+            assertNotNull(writeFailureRef.get());
+            assertThat(writeFailureRef.get().getMessage(), containsString("write rate is too low"));
+        }
+    }
+
+    @Test
+    public void testMinimumDataWriteRateWithSingleLastWriteIsPerRequest() throws Exception
+    {
+        long minimumWriteRate = 1200;
+        AtomicReference<Throwable> writeFailureRef = new AtomicReference<>();
+        CountDownLatch writeFailureLatch = new CountDownLatch(1);
+        start(new MinimumDataRateHandler(new Handler.Abstract()
+        {
+            @Override
+            public boolean handle(Request request, Response response, Callback callback)
+            {
+                if ("/ok".equals(Request.getPathInContext(request)))
+                {
+                    response.write(true, ByteBuffer.allocate(1000), callback);
+                    return true;
+                }
+
+                // Perform a single last write that takes too long to complete.
+                response.write(true, ByteBuffer.allocate(1000), new Callback.Nested(callback)
+                {
+                    @Override
+                    public void failed(Throwable x)
+                    {
+                        writeFailureRef.set(x);
+                        writeFailureLatch.countDown();
+                        super.failed(x);
+                    }
+                });
+                return true;
+            }
+        }, 0, minimumWriteRate));
+
+        // A first request writes some content successfully.
+        String okRequest = """
+            GET /ok HTTP/1.1\r
+            Host: localhost\r
+            \r
+            """;
+        try (LocalConnector.LocalEndPoint endPoint = connector.executeRequest(okRequest))
+        {
+            ByteBuffer byteBuffer = endPoint.waitForResponse(false, 5, TimeUnit.SECONDS);
+            assertNotNull(byteBuffer);
+            HttpTester.Response response = HttpTester.parseResponse(byteBuffer);
+            assertThat(response.getStatus(), is(HttpStatus.OK_200));
+        }
+
+        // A second request performs a single last write that is congested;
+        // the bytes written by the first request must not disable the check.
+        try (LocalConnector.LocalEndPoint endPoint = connector.connect(256))
+        {
+            endPoint.addInput("""
+                GET /congested HTTP/1.1\r
+                Host: localhost\r
+                \r
+                """);
+            assertTrue(writeFailureLatch.await(5, TimeUnit.SECONDS));
+            assertThat(writeFailureRef.get().getMessage(), containsString("write rate is too low"));
+        }
+    }
+
+    @Test
+    public void testMinimumDataWriteRateTimeoutDoesNotCompleteWriteCallbackWhileWritePending() throws Exception
+    {
+        long minimumWriteRate = 1200;
+        AtomicInteger writeCompletions = new AtomicInteger();
+        AtomicReference<Throwable> writeFailureRef = new AtomicReference<>();
+        AtomicInteger handlerCompletions = new AtomicInteger();
+        AtomicReference<Throwable> handlerFailureRef = new AtomicReference<>();
+        CountDownLatch handlerFailureLatch = new CountDownLatch(1);
+        AtomicReference<Callback> pendingWriteRef = new AtomicReference<>();
+        start(new Handler.Wrapper(new MinimumDataRateHandler(new Handler.Abstract()
+        {
+            @Override
+            public boolean handle(Request request, Response response, Callback callback)
+            {
+                response.write(true, ByteBuffer.allocate(1000), new Callback()
+                {
+                    @Override
+                    public void succeeded()
+                    {
+                        writeCompletions.incrementAndGet();
+                        callback.succeeded();
                     }
 
                     @Override
-                    public void completed()
+                    public void failed(Throwable x)
                     {
-                        writeCompleteLatch.countDown();
+                        writeCompletions.incrementAndGet();
+                        writeFailureRef.set(x);
+                        callback.failed(x);
                     }
                 });
                 return true;
@@ -348,19 +605,34 @@ public class MinimumDataRateHandlerTest
             @Override
             public boolean handle(Request request, Response response, Callback callback) throws Exception
             {
-                return super.handle(request, new Response.Wrapper(request, response)
+                Response congested = new Response.Wrapper(request, response)
                 {
                     @Override
                     public void write(boolean last, ByteBuffer byteBuffer, Callback callback)
                     {
-                        // Only partially write the response to simulate TCP congestion.
-                        // The data rate timeout should fire and fail the Handler callback.
-                        int length = byteBuffer.remaining() / 2;
-                        ByteBuffer partial = byteBuffer.slice(byteBuffer.position(), length);
-                        byteBuffer.position(byteBuffer.position() + length);
-                        super.write(false, partial, Callback.NOOP);
+                        // Simulate TCP congestion: the write does not
+                        // complete until after the data rate timeout.
+                        pendingWriteRef.set(callback);
                     }
-                }, callback);
+                };
+                return super.handle(request, congested, new Callback.Nested(callback)
+                {
+                    @Override
+                    public void succeeded()
+                    {
+                        handlerCompletions.incrementAndGet();
+                        super.succeeded();
+                    }
+
+                    @Override
+                    public void failed(Throwable x)
+                    {
+                        handlerCompletions.incrementAndGet();
+                        handlerFailureRef.set(x);
+                        handlerFailureLatch.countDown();
+                        super.failed(x);
+                    }
+                });
             }
         });
 
@@ -369,18 +641,74 @@ public class MinimumDataRateHandlerTest
             Host: localhost\r
             \r
             """;
-
-        try (LocalConnector.LocalEndPoint endPoint = connector.executeRequest(request))
+        try (LocalConnector.LocalEndPoint ignored = connector.executeRequest(request))
         {
-            assertTrue(writeCompleteLatch.await(5, TimeUnit.SECONDS));
-            ByteBuffer byteBuffer = endPoint.waitForResponse(false, 5, TimeUnit.SECONDS);
-            assertNotNull(byteBuffer);
-            // The response is a 200 OK with chunked content, that has been interrupted.
-            String response = StandardCharsets.UTF_8.decode(byteBuffer.slice()).toString();
-            assertThat(response, containsString("HTTP/1.1 200 OK"));
-            // Cannot parse a full response, since it has been interrupted.
-            assertNull(HttpTester.parseResponse(byteBuffer));
+            // The data rate timeout aborts the response via the handler callback.
+            assertTrue(handlerFailureLatch.await(5, TimeUnit.SECONDS));
+            Throwable handlerFailure = handlerFailureRef.get();
+            assertInstanceOf(Request.Handler.AbortException.class, handlerFailure);
+            assertThat(handlerFailure.getCause().getMessage(), containsString("write rate is too low"));
+
+            // The write is still pending, so its callback must not be completed.
+            assertEquals(0, writeCompletions.get());
+
+            // The write is held by a wrapper outside MinimumDataRateHandler,
+            // so the implementation cannot cancel it: fail it manually.
+            Callback pendingWrite = pendingWriteRef.get();
+            assertNotNull(pendingWrite);
+            pendingWrite.failed(new IOException("aborted"));
+
+            // The write callback is completed once, with the data rate failure.
+            assertEquals(1, writeCompletions.get());
             assertThat(writeFailureRef.get().getMessage(), containsString("write rate is too low"));
+            // The handler callback is completed only once, even if the
+            // application fails it again after the write failure.
+            assertEquals(1, handlerCompletions.get());
+        }
+    }
+
+    @Test
+    public void testDataRatePerSecondDoesNotOverflow()
+    {
+        // 16 GiB in 1 second would overflow if computed as bytes * 1_000_000_000.
+        long bytes = 16L * 1024 * 1024 * 1024;
+        assertEquals(bytes, MinimumDataRateHandler.dataRatePerSecond(bytes, TimeUnit.SECONDS.toNanos(1)));
+        // 16 GiB in 2 seconds.
+        assertEquals(bytes / 2, MinimumDataRateHandler.dataRatePerSecond(bytes, TimeUnit.SECONDS.toNanos(2)));
+        // No bytes means a zero rate.
+        assertEquals(0, MinimumDataRateHandler.dataRatePerSecond(0, TimeUnit.SECONDS.toNanos(1)));
+        // Bytes in no time means a saturated, positive, rate.
+        assertEquals(Long.MAX_VALUE, MinimumDataRateHandler.dataRatePerSecond(Long.MAX_VALUE, 0));
+    }
+
+    private static class ReadAllHandler extends Handler.Abstract.NonBlocking
+    {
+        @Override
+        public boolean handle(Request request, Response response, Callback callback)
+        {
+            while (true)
+            {
+                Content.Chunk chunk = request.read();
+                if (chunk == null)
+                {
+                    request.demand(() -> handle(request, response, callback));
+                    return true;
+                }
+
+                if (Content.Chunk.isFailure(chunk))
+                {
+                    callback.failed(chunk.getFailure());
+                    return true;
+                }
+
+                chunk.release();
+                if (chunk.isLast())
+                {
+                    response.setStatus(HttpStatus.OK_200);
+                    callback.succeeded();
+                    return true;
+                }
+            }
         }
     }
 }
