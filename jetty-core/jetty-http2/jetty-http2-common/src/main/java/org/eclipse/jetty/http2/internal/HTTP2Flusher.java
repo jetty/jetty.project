@@ -371,7 +371,7 @@ public class HTTP2Flusher extends IteratingCallback implements Dumpable
                 DataFrame dataFrame = (DataFrame)pendingFrame;
                 if (dataFrame.getStreamId() == streamId)
                 {
-                    if (dataFrame.remaining() > 0)
+                    if (pendingEntry.getDataBytesRemaining() > 0)
                         return true;
                 }
             }
