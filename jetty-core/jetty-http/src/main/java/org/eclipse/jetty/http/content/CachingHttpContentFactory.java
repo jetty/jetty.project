@@ -14,6 +14,7 @@
 package org.eclipse.jetty.http.content;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.time.Instant;
 import java.util.Set;
 import java.util.SortedSet;
@@ -312,6 +313,7 @@ public class CachingHttpContentFactory extends ContainerLifeCycle implements Htt
     protected class CachedHttpContent extends HttpContent.Wrapper implements CachingHttpContent
     {
         private final AtomicReference<RetainableByteBuffer> _buffer = new AtomicReference<>();
+        private final ByteBuffer _byteBuffer;
         private final String _cacheKey;
         private final HttpField _etagField;
         private volatile long _lastAccessed;
@@ -343,15 +345,28 @@ public class CachingHttpContentFactory extends ContainerLifeCycle implements Htt
             if (contentLengthValue > _maxCachedFileSize)
                 throw new IllegalArgumentException("Resource is too large: length " + contentLengthValue + " > " + _maxCachedFileSize);
 
-            // Read the content into memory
-            _buffer.set(IOResources.toRetainableByteBuffer(httpContent.getResource(), _bufferPool));
-
             _characterEncoding = httpContent.getCharacterEncoding();
             _compressedFormats = httpContent.getPreCompressedContentFormats();
             _mimeType = httpContent.getMimeType();
             _lastModifiedInstant = httpContent.getLastModifiedInstant();
             _lastModified = httpContent.getLastModified();
             _lastAccessed = NanoTime.now();
+
+            // Read the content into memory
+            RetainableByteBuffer buffer = IOResources.toRetainableByteBuffer(httpContent.getResource(), _bufferPool);
+            try
+            {
+                // The ByteBuffer must be obtained here, before this content is published, as writeTo()
+                // may be called concurrently and some RetainableByteBuffer implementations, like
+                // DynamicCapacity, are not thread-safe when they coalesce on getByteBuffer().
+                _byteBuffer = buffer.getByteBuffer();
+                _buffer.set(buffer);
+            }
+            catch (Throwable x)
+            {
+                buffer.release();
+                throw x;
+            }
         }
 
         @Override
@@ -385,12 +400,17 @@ public class CachingHttpContentFactory extends ContainerLifeCycle implements Htt
             boolean retained = false;
             try
             {
-                length = TypeUtil.checkOffsetLengthSize(offset, length, buffer.remaining());
                 retained = tryRetain();
                 if (retained)
-                    sink.write(true, BufferUtil.slice(buffer.getByteBuffer(), Math.toIntExact(offset), Math.toIntExact(length)), Callback.from(this::release, callback));
+                {
+                    // Only read the buffer once retained, as it may otherwise have been re-pooled.
+                    length = TypeUtil.checkOffsetLengthSize(offset, length, _byteBuffer.remaining());
+                    sink.write(true, BufferUtil.slice(_byteBuffer, Math.toIntExact(offset), Math.toIntExact(length)), Callback.from(this::release, callback));
+                }
                 else
+                {
                     getWrapped().writeTo(sink, offset, length, callback);
+                }
             }
             catch (Throwable x)
             {
@@ -409,14 +429,23 @@ public class CachingHttpContentFactory extends ContainerLifeCycle implements Htt
          */
         private boolean tryRetain()
         {
-            return _cache.computeIfPresent(_cacheKey, (s, cachingHttpContent) ->
+            boolean[] retained = new boolean[1];
+            _cache.computeIfPresent(_cacheKey, (s, cachingHttpContent) ->
             {
-                RetainableByteBuffer buffer = _buffer.get();
-                if (buffer == null)
-                    return null;
-                buffer.retain();
+                // Another content may have replaced this one in the cache, in which
+                // case this content may have released its buffer and must not use it.
+                if (cachingHttpContent == this)
+                {
+                    RetainableByteBuffer buffer = _buffer.get();
+                    if (buffer != null)
+                    {
+                        buffer.retain();
+                        retained[0] = true;
+                    }
+                }
                 return cachingHttpContent;
-            }) != null;
+            });
+            return retained[0];
         }
 
         @Override
