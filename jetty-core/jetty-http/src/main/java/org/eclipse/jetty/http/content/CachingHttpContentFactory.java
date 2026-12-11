@@ -345,6 +345,13 @@ public class CachingHttpContentFactory extends ContainerLifeCycle implements Htt
             if (contentLengthValue > _maxCachedFileSize)
                 throw new IllegalArgumentException("Resource is too large: length " + contentLengthValue + " > " + _maxCachedFileSize);
 
+            _characterEncoding = httpContent.getCharacterEncoding();
+            _compressedFormats = httpContent.getPreCompressedContentFormats();
+            _mimeType = httpContent.getMimeType();
+            _lastModifiedInstant = httpContent.getLastModifiedInstant();
+            _lastModified = httpContent.getLastModified();
+            _lastAccessed = NanoTime.now();
+
             // Read the content into memory
             RetainableByteBuffer buffer = IOResources.toRetainableByteBuffer(httpContent.getResource(), _bufferPool);
             try
@@ -353,20 +360,13 @@ public class CachingHttpContentFactory extends ContainerLifeCycle implements Htt
                 // may be called concurrently and some RetainableByteBuffer implementations, like
                 // DynamicCapacity, are not thread-safe when they coalesce on getByteBuffer().
                 _byteBuffer = buffer.getByteBuffer();
+                _buffer.set(buffer);
             }
             catch (Throwable x)
             {
                 buffer.release();
                 throw x;
             }
-            _buffer.set(buffer);
-
-            _characterEncoding = httpContent.getCharacterEncoding();
-            _compressedFormats = httpContent.getPreCompressedContentFormats();
-            _mimeType = httpContent.getMimeType();
-            _lastModifiedInstant = httpContent.getLastModifiedInstant();
-            _lastModified = httpContent.getLastModified();
-            _lastAccessed = NanoTime.now();
         }
 
         @Override
