@@ -717,6 +717,22 @@ public class ResourceServlet extends HttpServlet
     }
 
     @Override
+    protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException
+    {
+        // ERROR is unreachable, as Dispatcher.ErrorRequest reports GET; it is kept in case that changes.
+        switch (req.getDispatcherType())
+        {
+            case ERROR, FORWARD, INCLUDE -> doGet(req, resp);
+            default ->
+            {
+                // RFC 9110 15.5.6 requires an Allow header on a 405.
+                resp.addHeader(HttpHeader.ALLOW.asString(), "GET,HEAD,OPTIONS");
+                super.doPost(req, resp);
+            }
+        }
+    }
+
+    @Override
     protected void doTrace(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException
     {
         // Always return 405: Method Not Allowed for DefaultServlet

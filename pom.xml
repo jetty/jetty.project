@@ -1064,6 +1064,11 @@
       </dependency>
       <dependency>
         <groupId>org.eclipse.jetty.ee</groupId>
+        <artifactId>jetty-ee-jaspi</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.eclipse.jetty.ee</groupId>
         <artifactId>jetty-ee-jndi</artifactId>
         <version>${project.version}</version>
       </dependency>

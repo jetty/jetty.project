@@ -13,15 +13,12 @@
 
 package org.eclipse.jetty.ee.servlet;
 
-import java.io.IOException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.MappingMatch;
-import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.server.Context;
 import org.eclipse.jetty.util.URIUtil;
 import org.slf4j.Logger;
@@ -76,20 +73,6 @@ public class DefaultServlet extends ResourceServlet
         if ("true".equalsIgnoreCase(getInitParameter("pathInfoOnly")))
             LOG.warn("DefaultServlet pathInfoOnly is set to true. Use ResourceServlet instead.");
         super.init();
-    }
-
-    @Override
-    protected void doPost(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException
-    {
-        switch (request.getDispatcherType())
-        {
-            case ERROR, INCLUDE, FORWARD -> doGet(request, response);
-            default ->
-            {
-                response.addHeader(HttpHeader.ALLOW.asString(), "GET,HEAD,OPTIONS");
-                super.doPost(request, response);
-            }
-        }
     }
 
     /**

@@ -10,8 +10,9 @@ ee10
 security
 
 [depends]
+ee/common-jaspi
 ee10-security
-auth-config-factory
+ee10-auth-config-factory
 
 [xml]
 etc/jaspi/jetty-ee10-jaspi-authmoduleconfig.xml
