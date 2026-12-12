@@ -117,14 +117,16 @@ public class ModuleValidationTest extends AbstractUseCase
     {
         setupStandardHomeDir();
 
+        // Use the JUnit version this build runs with, so it does not need updating on every JUnit upgrade.
+        String junitVersion = Test.class.getPackage().getImplementationVersion();
         FS.ensureDirExists(baseDir.resolve("modules"));
         Files.writeString(baseDir.resolve("modules/feature.mod"),
             """
             [files]
-            maven://org.junit.jupiter/junit-jupiter/6.1.3/jar|lib/junit-6.1.3.jar
+            maven://org.junit.jupiter/junit-jupiter/%s/jar|lib/junit-%s.jar
             [lib]
-            lib/junit-6.1.3.jar
-            """, UTF_8);
+            lib/junit-%s.jar
+            """.formatted(junitVersion, junitVersion, junitVersion), UTF_8);
 
         List<String> runArgs = List.of(
             "--validate-modules=feature"
