@@ -353,6 +353,7 @@ public class QueuedThreadPool extends ContainerLifeCycle implements ThreadFactor
                 }
                 catch (InterruptedException e)
                 {
+                    Thread.currentThread().interrupt();
                     // Don't stop waiting for a join if interrupted
                     continue loop;
                 }
@@ -1211,6 +1212,7 @@ public class QueuedThreadPool extends ContainerLifeCycle implements ThreadFactor
                     }
                     catch (InterruptedException e)
                     {
+                        Thread.currentThread().interrupt();
                         if (LOG.isTraceEnabled())
                             LOG.trace("IGNORED", e);
                     }

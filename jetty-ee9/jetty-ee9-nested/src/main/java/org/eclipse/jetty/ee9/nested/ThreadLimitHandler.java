@@ -238,6 +238,8 @@ public class ThreadLimitHandler extends HandlerWrapper
                 }
                 catch (InterruptedException | ExecutionException e)
                 {
+                    if (e instanceof InterruptedException)
+                        Thread.currentThread().interrupt();
                     throw new ServletException(e);
                 }
                 finally

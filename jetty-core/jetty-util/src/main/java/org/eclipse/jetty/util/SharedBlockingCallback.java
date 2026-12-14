@@ -71,6 +71,7 @@ public class SharedBlockingCallback
         }
         catch (InterruptedException x)
         {
+            Thread.currentThread().interrupt();
             throw new InterruptedIOException();
         }
         finally
@@ -230,6 +231,7 @@ public class SharedBlockingCallback
             }
             catch (final InterruptedException e)
             {
+                Thread.currentThread().interrupt();
                 _state = e;
                 throw (InterruptedIOException)new InterruptedIOException().initCause(e);
             }

@@ -121,6 +121,7 @@ public class CookieDump extends HttpServlet
             }
             catch (InterruptedException e)
             {
+                Thread.currentThread().interrupt();
                 // ignore
             }
         }

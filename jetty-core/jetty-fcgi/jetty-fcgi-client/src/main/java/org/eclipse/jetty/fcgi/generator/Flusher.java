@@ -124,6 +124,7 @@ public class Flusher
             }
             catch (InterruptedException x)
             {
+                Thread.currentThread().interrupt();
                 Throwable cause = getCause();
                 if (cause == null)
                     throw new RuntimeException(x);

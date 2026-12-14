@@ -164,6 +164,7 @@ public class Dump extends HttpServlet
             }
             catch (InterruptedException e)
             {
+                Thread.currentThread().interrupt();
                 return;
             }
             catch (Exception e)

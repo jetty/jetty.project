@@ -353,6 +353,7 @@ public class InputStreamResponseListener implements Listener, AutoCloseable
             }
             catch (InterruptedException x)
             {
+                Thread.currentThread().interrupt();
                 throw new InterruptedIOException();
             }
         }

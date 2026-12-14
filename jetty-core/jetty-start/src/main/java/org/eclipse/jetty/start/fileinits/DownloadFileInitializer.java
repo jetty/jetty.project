@@ -156,6 +156,7 @@ public abstract class DownloadFileInitializer extends FileInitializer
         }
         catch (InterruptedException e)
         {
+            Thread.currentThread().interrupt();
             throw new IOException("Failed to GET: " + uri, e);
         }
     }

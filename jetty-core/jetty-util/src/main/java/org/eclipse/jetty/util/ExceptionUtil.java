@@ -519,6 +519,7 @@ public class ExceptionUtil
         }
         catch (InterruptedException e)
         {
+            Thread.currentThread().interrupt();
             throw new RuntimeException(e);
         }
         catch (ExecutionException e)

@@ -172,6 +172,7 @@ public class VirtualThreadPool extends ContainerLifeCycle implements ThreadPool,
                 }
                 catch (InterruptedException e)
                 {
+                    Thread.currentThread().interrupt();
                     throw new RuntimeException(e);
                 }
             }
@@ -338,6 +339,7 @@ public class VirtualThreadPool extends ContainerLifeCycle implements ThreadPool,
             }
             catch (InterruptedException x)
             {
+                Thread.currentThread().interrupt();
                 // Likely stopping this component, exit.
                 if (LOG.isDebugEnabled())
                     LOG.debug("interrupted while waiting for permit {}", task, x);

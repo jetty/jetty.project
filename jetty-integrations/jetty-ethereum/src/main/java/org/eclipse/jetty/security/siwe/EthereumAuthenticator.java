@@ -724,6 +724,8 @@ public class EthereumAuthenticator extends LoginAuthenticator implements Dumpabl
         }
         catch (InterruptedException | ExecutionException e)
         {
+            if (e instanceof InterruptedException)
+                Thread.currentThread().interrupt();
             throw new RuntimeException(e);
         }
     }

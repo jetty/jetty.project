@@ -123,6 +123,7 @@ class BlockingContentProducer implements ContentProducer
             }
             catch (InterruptedException e)
             {
+                Thread.currentThread().interrupt();
                 return new HttpInput.ErrorContent(e);
             }
         }

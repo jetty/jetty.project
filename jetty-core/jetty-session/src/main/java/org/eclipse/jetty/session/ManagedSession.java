@@ -563,6 +563,7 @@ public class ManagedSession implements Session
                         }
                         catch (InterruptedException e)
                         {
+                            Thread.currentThread().interrupt();
                             throw new RuntimeException(e);
                         }
                         continue;
@@ -709,6 +710,7 @@ public class ManagedSession implements Session
                         }
                         catch (InterruptedException e)
                         {
+                            Thread.currentThread().interrupt();
                             throw new RuntimeException(e);
                         }
                         continue;

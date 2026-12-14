@@ -275,6 +275,7 @@ public class BlockingArrayQueue<E> extends AbstractList<E> implements BlockingQu
             }
             catch (InterruptedException x)
             {
+                Thread.currentThread().interrupt();
                 headLock.signal();
                 throw x;
             }
@@ -627,6 +628,7 @@ public class BlockingArrayQueue<E> extends AbstractList<E> implements BlockingQu
             }
             catch (InterruptedException ex)
             {
+                Thread.currentThread().interrupt();
                 headLock.signal();
                 throw ex;
             }

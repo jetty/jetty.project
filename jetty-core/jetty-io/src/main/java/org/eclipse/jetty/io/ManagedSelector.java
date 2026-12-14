@@ -793,6 +793,7 @@ public class ManagedSelector extends ContainerLifeCycle implements Dumpable
             }
             catch (InterruptedException x)
             {
+                Thread.currentThread().interrupt();
                 if (LOG.isTraceEnabled())
                     LOG.trace("IGNORED", x);
             }

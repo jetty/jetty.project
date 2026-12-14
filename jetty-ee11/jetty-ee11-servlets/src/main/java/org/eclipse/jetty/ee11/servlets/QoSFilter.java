@@ -208,6 +208,7 @@ public class QoSFilter implements Filter
         }
         catch (InterruptedException e)
         {
+            Thread.currentThread().interrupt();
             ((HttpServletResponse)response).sendError(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
         }
         finally

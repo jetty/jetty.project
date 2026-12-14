@@ -512,6 +512,7 @@ public class Blocker
             }
             catch (InterruptedException x)
             {
+                Thread.currentThread().interrupt();
                 throw new InterruptedIOException();
             }
             finally
@@ -532,6 +533,7 @@ public class Blocker
             }
             catch (InterruptedException x)
             {
+                Thread.currentThread().interrupt();
                 throw new InterruptedIOException();
             }
             finally

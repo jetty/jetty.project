@@ -95,6 +95,7 @@ public class FutureCallback implements Future<Void>, Callback
             }
             catch (InterruptedException e)
             {
+                Thread.currentThread().interrupt();
                 throw new RuntimeException(e);
             }
             return _cause instanceof CancellationException;
@@ -155,6 +156,7 @@ public class FutureCallback implements Future<Void>, Callback
         }
         catch (InterruptedException e)
         {
+            Thread.currentThread().interrupt();
             InterruptedIOException exception = new InterruptedIOException();
             exception.initCause(e);
             throw exception;

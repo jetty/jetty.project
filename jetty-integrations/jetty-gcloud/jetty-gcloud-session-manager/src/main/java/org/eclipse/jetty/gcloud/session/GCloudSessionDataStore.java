@@ -925,6 +925,7 @@ public class GCloudSessionDataStore extends AbstractSessionDataStore
                     }
                     catch (InterruptedException ignored)
                     {
+                    Thread.currentThread().interrupt();
                     }
                     backoff *= 2;
                 }

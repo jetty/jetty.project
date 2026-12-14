@@ -95,6 +95,7 @@ public class FuturePromise<C> implements Future<C>, Promise<C>
             }
             catch (InterruptedException e)
             {
+                Thread.currentThread().interrupt();
                 throw new RuntimeException(e);
             }
             return _cause instanceof CancellationException;

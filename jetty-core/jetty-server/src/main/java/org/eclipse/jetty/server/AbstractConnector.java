@@ -705,6 +705,7 @@ public abstract class AbstractConnector extends ContainerLifeCycle implements Co
                     }
                     catch (InterruptedException e)
                     {
+                        Thread.currentThread().interrupt();
                         continue;
                     }
 

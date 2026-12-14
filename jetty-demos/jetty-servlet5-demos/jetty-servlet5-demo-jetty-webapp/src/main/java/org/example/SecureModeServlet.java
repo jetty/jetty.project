@@ -77,6 +77,7 @@ public class SecureModeServlet extends HttpServlet
         }
         catch (InterruptedException e)
         {
+            Thread.currentThread().interrupt();
             getServletContext().log("exception", e);
         }
     }

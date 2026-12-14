@@ -144,6 +144,7 @@ public class AsyncContent implements Content.Sink, Content.Source, Closeable
         }
         catch (InterruptedException x)
         {
+            Thread.currentThread().interrupt();
             throw new InterruptedIOException();
         }
     }

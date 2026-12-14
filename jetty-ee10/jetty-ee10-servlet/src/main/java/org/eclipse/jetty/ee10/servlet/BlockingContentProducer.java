@@ -120,6 +120,7 @@ class BlockingContentProducer implements ContentProducer
             }
             catch (InterruptedException e)
             {
+                Thread.currentThread().interrupt();
                 return Content.Chunk.from(e);
             }
         }

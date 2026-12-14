@@ -273,6 +273,7 @@ public class MessageInputStream extends InputStream implements MessageSink
         }
         catch (InterruptedException e)
         {
+            Thread.currentThread().interrupt();
             close();
             throw new InterruptedIOException();
         }

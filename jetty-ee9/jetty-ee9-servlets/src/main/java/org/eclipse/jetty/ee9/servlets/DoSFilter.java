@@ -421,6 +421,7 @@ public class DoSFilter implements Filter
         }
         catch (InterruptedException e)
         {
+            Thread.currentThread().interrupt();
             if (LOG.isTraceEnabled())
                 LOG.trace("IGNORED", e);
             response.sendError(getTooManyCode());

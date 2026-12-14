@@ -130,6 +130,7 @@ public class HttpRedirector
         }
         catch (InterruptedException x)
         {
+            Thread.currentThread().interrupt();
             // If the application interrupts, we need to abort the redirect
             redirect.abort(x);
             throw x;
