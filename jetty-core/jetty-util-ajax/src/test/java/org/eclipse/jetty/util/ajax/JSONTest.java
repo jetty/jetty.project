@@ -20,9 +20,13 @@ import java.lang.reflect.Array;
 import java.math.BigDecimal;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TimeZone;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Supplier;
 
 import org.eclipse.jetty.util.DateCache;
 import org.eclipse.jetty.util.ajax.JSON.Output;
@@ -512,6 +516,90 @@ public class JSONTest
         assertInstanceOf(Person.class, object);
         person = (Person)object;
         assertThat(person, is(original));
+    }
+
+    @Test
+    public void testConvertCustomObjects()
+    {
+        assertTrue(json.isConvertCustomObjects());
+        json.addConvertor(AsyncJSONTest.CustomConvertor.Custom.class, new AsyncJSONTest.CustomConvertor());
+
+        String jsonString = """
+            {
+              "convertible": {"class": "%s", "name": "woggle", "nested": null, "number": 1},
+              "convertor": {"x-class": "%s"},
+              "record": {"class": "%s", "name": "Jetty", "age": 30}
+            }
+            """.formatted(Woggle.class.getName(), AsyncJSONTest.CustomConvertor.Custom.class.getName(), Person.class.getName());
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> converted = (Map<String, Object>)json.fromJSON(jsonString);
+        assertInstanceOf(Woggle.class, converted.get("convertible"));
+        assertInstanceOf(AsyncJSONTest.CustomConvertor.Custom.class, converted.get("convertor"));
+        assertInstanceOf(Person.class, converted.get("record"));
+
+        json.setConvertCustomObjects(false);
+        assertFalse(json.isConvertCustomObjects());
+
+        RecordingClassLoader classLoader = new RecordingClassLoader();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> parsed = (Map<String, Object>)classLoader.run(() -> json.fromJSON(jsonString));
+
+        // No class has been looked up.
+        assertThat(classLoader.getLoadedClassNames().toString(), classLoader.getLoadedClassNames().isEmpty());
+
+        // The objects are not converted, and the class fields are retained.
+        assertEquals(Map.of("class", Woggle.class.getName(), "name", "woggle", "number", 1L), withoutNulls(parsed.get("convertible")));
+        assertEquals(Map.of("x-class", AsyncJSONTest.CustomConvertor.Custom.class.getName()), parsed.get("convertor"));
+        assertEquals(Map.of("class", Person.class.getName(), "name", "Jetty", "age", 30L), parsed.get("record"));
+    }
+
+    private static Map<?, ?> withoutNulls(Object object)
+    {
+        Map<?, ?> map = assertInstanceOf(Map.class, object);
+        HashMap<Object, Object> result = new HashMap<>(map);
+        result.values().removeIf(Objects::isNull);
+        return result;
+    }
+
+    /**
+     * <p>A context {@link ClassLoader} that records the names of the classes it is asked to load.</p>
+     */
+    public static class RecordingClassLoader extends ClassLoader
+    {
+        private final List<String> loadedClassNames = new CopyOnWriteArrayList<>();
+
+        public RecordingClassLoader()
+        {
+            super(Thread.currentThread().getContextClassLoader());
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException
+        {
+            loadedClassNames.add(name);
+            return super.loadClass(name, resolve);
+        }
+
+        public List<String> getLoadedClassNames()
+        {
+            return loadedClassNames;
+        }
+
+        public <T> T run(Supplier<T> task)
+        {
+            Thread thread = Thread.currentThread();
+            ClassLoader oldClassLoader = thread.getContextClassLoader();
+            thread.setContextClassLoader(this);
+            try
+            {
+                return task.get();
+            }
+            finally
+            {
+                thread.setContextClassLoader(oldClassLoader);
+            }
+        }
     }
     
     @Test
