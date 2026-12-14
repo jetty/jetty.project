@@ -61,6 +61,7 @@ public class CrossOriginHandler extends Handler.Wrapper
     private static final Logger LOG = LoggerFactory.getLogger(CrossOriginHandler.class);
     private static final PreEncodedHttpField ACCESS_CONTROL_ALLOW_CREDENTIALS_TRUE = new PreEncodedHttpField(HttpHeader.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true");
     private static final PreEncodedHttpField VARY_ORIGIN = new PreEncodedHttpField(HttpHeader.VARY, HttpHeader.ORIGIN.asString());
+    private static final PreEncodedHttpField VARY_ACCESS_CONTROL_REQUEST_HEADERS = new PreEncodedHttpField(HttpHeader.VARY, HttpHeader.ACCESS_CONTROL_REQUEST_HEADERS.asString());
 
     private boolean allowCredentials = false;
     private Set<String> allowedHeaders = Set.of("Content-Type");
@@ -316,10 +317,9 @@ public class CrossOriginHandler extends Handler.Wrapper
     {
         resolveAllowedOrigins();
         resolveAllowedTimingOrigins();
-        resolveAllowedHeaders();
+        anyHeadersAllowed = getAllowedHeaders().stream().map(String::trim).anyMatch("*"::equals);
         accessControlAllowMethodsField = new PreEncodedHttpField(HttpHeader.ACCESS_CONTROL_ALLOW_METHODS, String.join(",", getAllowedMethods()));
-        if (!anyHeadersAllowed)
-            accessControlAllowHeadersField = new PreEncodedHttpField(HttpHeader.ACCESS_CONTROL_ALLOW_HEADERS, String.join(",", getAllowedHeaders()));
+        accessControlAllowHeadersField = new PreEncodedHttpField(HttpHeader.ACCESS_CONTROL_ALLOW_HEADERS, String.join(",", getAllowedHeaders()));
         accessControlExposeHeadersField = new PreEncodedHttpField(HttpHeader.ACCESS_CONTROL_EXPOSE_HEADERS, String.join(",", getExposedHeaders()));
         accessControlMaxAge = new PreEncodedHttpField(HttpHeader.ACCESS_CONTROL_MAX_AGE, getPreflightMaxAge().toSeconds());
 
@@ -472,15 +472,15 @@ public class CrossOriginHandler extends Handler.Wrapper
             headers.put(accessControlAllowMethodsField);
         if (anyHeadersAllowed)
         {
+            // The response depends on the requested headers, which are reflected.
+            headers.ensureField(VARY_ACCESS_CONTROL_REQUEST_HEADERS);
             String requestedHeaders = request.getHeaders().get(HttpHeader.ACCESS_CONTROL_REQUEST_HEADERS);
             if (requestedHeaders != null && !requestedHeaders.isBlank())
                 headers.put(HttpHeader.ACCESS_CONTROL_ALLOW_HEADERS, requestedHeaders);
         }
-        else
+        else if (!getAllowedHeaders().isEmpty())
         {
-            Set<String> allowedHeaders = getAllowedHeaders();
-            if (!allowedHeaders.isEmpty())
-                headers.put(accessControlAllowHeadersField);
+            headers.put(accessControlAllowHeadersField);
         }
         long seconds = getPreflightMaxAge().toSeconds();
         if (seconds > 0)
@@ -531,18 +531,6 @@ public class CrossOriginHandler extends Handler.Wrapper
             }
 
             allowedTimingOriginPatterns.add(Pattern.compile(allowedTimingOrigin, Pattern.CASE_INSENSITIVE));
-        }
-    }
-
-    private void resolveAllowedHeaders()
-    {
-        for (String allowedHeader : getAllowedHeaders())
-        {
-            if ("*".equals(allowedHeader.trim()))
-            {
-                anyHeadersAllowed = true;
-                return;
-            }
         }
     }
 
