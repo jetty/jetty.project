@@ -484,8 +484,7 @@ public class JSON
                 appendNull(buffer);
                 return;
             }
-            checkFinite(number);
-            buffer.append(String.valueOf(number));
+            buffer.append(toJSONNumber(number));
         }
         catch (IOException e)
         {
@@ -496,14 +495,21 @@ public class JSON
     /**
      * <p>RFC 8259 does not allow non-finite numbers ({@code NaN} and {@code Infinity}),
      * so they cannot be generated.</p>
+     * <p>The string form is checked, rather than {@link Number#doubleValue()},
+     * so that any {@code Number} type (e.g. {@code DoubleAdder}) is covered,
+     * while large {@code BigInteger} or {@code BigDecimal} values, whose
+     * {@code doubleValue()} is infinite but that are valid JSON, are allowed.</p>
      *
-     * @param number the number to check
+     * @param number the number to convert
+     * @return the JSON representation of the number
      * @throws IllegalArgumentException if the number is non-finite
      */
-    private static void checkFinite(Number number)
+    private static String toJSONNumber(Number number)
     {
-        if ((number instanceof Double d && !Double.isFinite(d)) || (number instanceof Float f && !Float.isFinite(f)))
-            throw new IllegalArgumentException("Non-finite number not allowed in JSON: " + number);
+        String string = String.valueOf(number);
+        if ("NaN".equals(string) || "Infinity".equals(string) || "-Infinity".equals(string))
+            throw new IllegalArgumentException("Non-finite number not allowed in JSON: " + string);
+        return string;
     }
 
     public void appendString(Appendable buffer, String string)
@@ -1302,6 +1308,9 @@ public class JSON
                 case '.':
                 case 'e':
                 case 'E':
+                    // A sign without integer digits, for example -.5 or -e5.
+                    if (!digits)
+                        throw new IllegalStateException("bad number in " + source);
                     buffer = newDoubleBuffer(minus, number);
                     buffer.append(c);
                     source.next();
@@ -1827,16 +1836,8 @@ public class JSON
                 continue;
             }
             if (value instanceof Number n)
-                checkFinite(n);
-            if (value instanceof Double d)
             {
-                sb.append(d);
-                isCommaNeede = true;
-                continue;
-            }
-            if (value instanceof Long l)
-            {
-                sb.append(l);
+                sb.append(toJSONNumber(n));
                 isCommaNeede = true;
                 continue;
             }

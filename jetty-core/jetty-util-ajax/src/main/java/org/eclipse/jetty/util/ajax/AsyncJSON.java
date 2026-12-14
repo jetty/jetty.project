@@ -561,6 +561,7 @@ public class AsyncJSON
         stack.clear();
         chunks = null;
         nestingDepth = 0;
+        numberBuilder.reset();
     }
 
     private boolean parseAny(ByteBuffer buffer)
@@ -801,6 +802,9 @@ public class AsyncJSON
 
     private Number numberValue(ByteBuffer buffer)
     {
+        // A sign without digits, for example "-".
+        if (!numberBuilder.digits)
+            throw newInvalidJSON(buffer, "invalid number");
         Number value = numberBuilder.value();
         // RFC 8259 does not allow non-finite numbers.
         if (value instanceof Double d && !Double.isFinite(d))
@@ -1430,6 +1434,7 @@ public class AsyncJSON
         //  0 => non-integer
         // -1 => negative integer
         private int integer = 1;
+        private boolean digits;
         private long value;
         private StringBuilder builder;
 
@@ -1476,6 +1481,7 @@ public class AsyncJSON
 
         private void appendDigit(byte b)
         {
+            digits = true;
             if (integer == 0)
             {
                 builder.append((char)b);
@@ -1520,12 +1526,13 @@ public class AsyncJSON
                     return true;
                 }
             }
-            else
+            else if (digits)
             {
                 toNonInteger();
                 builder.append((char)b);
                 return true;
             }
+            // A sign without integer digits, for example -.5 or -e5.
             return false;
         }
 
@@ -1546,6 +1553,7 @@ public class AsyncJSON
         private void reset()
         {
             integer = 1;
+            digits = false;
             value = 0;
             if (builder != null)
                 builder.setLength(0);

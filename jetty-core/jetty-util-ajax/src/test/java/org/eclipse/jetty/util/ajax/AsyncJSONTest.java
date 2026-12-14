@@ -49,7 +49,7 @@ public class AsyncJSONTest
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"|", "}", "]", "{]", "[}", "+", ".", "{} []", "NaN", "-NaN", "Infinity", "-Infinity", "[NaN]", "{\"a\":NaN}"})
+    @ValueSource(strings = {"|", "}", "]", "{]", "[}", "+", ".", "{} []", "NaN", "-NaN", "Infinity", "-Infinity", "[NaN]", "{\"a\":NaN}", "[-]", "{\"a\":-}"})
     public void testParseInvalidJSON(String json)
     {
         byte[] bytes = json.getBytes(UTF_8);
@@ -531,7 +531,7 @@ public class AsyncJSONTest
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"--", "--1", ".5", "e0", "1a1", "3-7", "1+2", "1e0e1", "1.2.3"})
+    @ValueSource(strings = {"--", "--1", ".5", "e0", "1a1", "3-7", "1+2", "1e0e1", "1.2.3", "-", "-.5", "-e5", "-E5"})
     public void testParseInvalidNumber(String json)
     {
         byte[] bytes = json.getBytes(UTF_8);
@@ -555,6 +555,10 @@ public class AsyncJSONTest
             parser.complete();
         });
         assertTrue(parser.isEmpty());
+
+        // No state from the invalid number leaks into the next one.
+        parser.parse("7".getBytes(UTF_8));
+        assertEquals(Long.valueOf(7), parser.complete());
     }
 
     @Test

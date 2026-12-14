@@ -18,6 +18,7 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.lang.reflect.Array;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
@@ -27,6 +28,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.TimeZone;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.DoubleAdder;
 import java.util.function.Supplier;
 
 import org.eclipse.jetty.util.DateCache;
@@ -319,6 +321,34 @@ public class JSONTest
         assertThrows(IllegalArgumentException.class, () -> json.toJSON(map, "  "));
         map.put("value", (float)value);
         assertThrows(IllegalArgumentException.class, () -> json.toJSON(map, "  "));
+
+        // Other Number types.
+        DoubleAdder adder = new DoubleAdder();
+        adder.add(value);
+        assertThrows(IllegalArgumentException.class, () -> json.toJSON(adder));
+        assertThrows(IllegalArgumentException.class, () -> json.toJSON(new Object[]{adder}));
+        map.put("value", adder);
+        assertThrows(IllegalArgumentException.class, () -> json.toJSON(map, "  "));
+    }
+
+    @Test
+    public void testGenerateLargeNumbers()
+    {
+        // Their doubleValue() is infinite, but they are valid JSON numbers.
+        BigDecimal bigDecimal = new BigDecimal("1E+400");
+        BigInteger bigInteger = new BigInteger("9".repeat(400));
+        assertEquals("[1E+400," + bigInteger + "]", json.toJSON(new Object[]{bigDecimal, bigInteger}));
+        HashMap<String, Object> map = new HashMap<>();
+        map.put("value", bigInteger);
+        assertThat(json.toJSON(map, "  "), containsString("\"value\": " + bigInteger));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"-", "[-]", "{\"a\":-}", "-.5", "-e5", "-E5", "[-.5]", "{\"a\":-e5}"})
+    public void testParseSignWithoutDigitsIsRejected(String input)
+    {
+        assertThrows(IllegalStateException.class, () -> json.fromJSON(input));
+        assertThrows(IllegalStateException.class, () -> json.fromJSON(new StringReader(input)));
     }
 
     @ParameterizedTest
@@ -685,7 +715,7 @@ public class JSONTest
             }
         }
     }
-    
+
     @Test
     public void testPrettyOutput()
     {
