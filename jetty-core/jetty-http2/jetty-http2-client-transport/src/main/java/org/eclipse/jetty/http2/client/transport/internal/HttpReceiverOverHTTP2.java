@@ -15,6 +15,7 @@ package org.eclipse.jetty.http2.client.transport.internal;
 
 import java.io.EOFException;
 import java.io.IOException;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BiFunction;
 
@@ -86,7 +87,12 @@ public class HttpReceiverOverHTTP2 extends HttpReceiver implements HTTP2Channel.
 
         data.release();
 
-        if (stream.isReset())
+        if (getHttpChannel().isLastDataReceived())
+        {
+            responseSuccess(getHttpExchange(), null);
+            return Content.Chunk.EOF;
+        }
+        else if (stream.isReset())
         {
             Throwable failure = new EOFException("Stream has been reset");
             responseFailure(failure, Promise.noop());
@@ -94,8 +100,7 @@ public class HttpReceiverOverHTTP2 extends HttpReceiver implements HTTP2Channel.
         }
         else
         {
-            responseSuccess(getHttpExchange(), null);
-            return Content.Chunk.EOF;
+            return Content.Chunk.from(new IllegalStateException("Last data mismatch"));
         }
     }
 
@@ -236,12 +241,33 @@ public class HttpReceiverOverHTTP2 extends HttpReceiver implements HTTP2Channel.
             callback.succeeded();
             return null;
         }
-        return new Invocable.ReadyTask(Invocable.InvocationType.NON_BLOCKING, () ->
+
+        int error = frame.getError();
+        IOException failure = new IOException(ErrorCode.toString(error, "reset_code_" + error));
+
+        boolean lastDataReceived = getHttpChannel().isLastDataReceived();
+        Runnable task = () ->
         {
-            int error = frame.getError();
-            IOException failure = new IOException(ErrorCode.toString(error, "reset_code_" + error));
-            callback.completeWith(exchange.getRequest().abort(failure));
-        });
+            var completable = lastDataReceived ? failRequest(exchange, failure) : exchange.getRequest().abort(failure);
+            callback.completeWith(completable);
+        };
+        return new Invocable.ReadyTask(Invocable.InvocationType.NON_BLOCKING, task);
+    }
+
+    private CompletableFuture<Boolean> failRequest(HttpExchange exchange, Throwable failure)
+    {
+        // The whole response has been received, so only the request
+        // side is failed, while the response may complete normally.
+        if (!exchange.requestComplete(failure))
+            return CompletableFuture.completedFuture(false);
+        // Applications could be blocked providing
+        // request content, notify them of the failure.
+        Request.Content body = exchange.getRequest().getBody();
+        if (body != null)
+            body.fail(failure);
+        Promise.Completable<Boolean> promise = new Promise.Completable<>();
+        getHttpChannel().abort(exchange, failure, null, promise);
+        return promise;
     }
 
     @Override
