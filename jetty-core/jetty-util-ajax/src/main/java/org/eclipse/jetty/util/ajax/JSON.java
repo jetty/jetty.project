@@ -77,6 +77,8 @@ import org.eclipse.jetty.util.TypeUtil;
  * a {@link JSON.Convertor} for that class.</p>
  * <p>If a JSON object has a {@code x-class} field then a direct lookup for a
  * {@link JSON.Convertor} for that class name is done (without loading the class).</p>
+ * <p>The conversion of JSON objects with a {@code class} or {@code x-class} field
+ * can be disabled via {@link #setConvertCustomObjects(boolean)}.</p>
  */
 public class JSON
 {
@@ -88,6 +90,7 @@ public class JSON
     private int _stringBufferSize = 1024;
     private Function<List<?>, Object> _arrayConverter = this::defaultArrayConverter;
     private int _nestingMaxDepth = 256;
+    private boolean _convertCustomObjects = true;
 
     /**
      * @return the initial stringBuffer size to use when creating JSON strings
@@ -126,6 +129,35 @@ public class JSON
         if (nestingMaxDepth <= 0)
             throw new IllegalArgumentException("Invalid nestingMaxDepth");
         _nestingMaxDepth = nestingMaxDepth;
+    }
+
+    /**
+     * @return whether JSON objects with a {@code class} or {@code x-class} field
+     * are converted to custom objects when parsing (default {@code true})
+     * @see #setConvertCustomObjects(boolean)
+     */
+    public boolean isConvertCustomObjects()
+    {
+        return _convertCustomObjects;
+    }
+
+    /**
+     * <p>Sets whether JSON objects with a {@code class} or {@code x-class} field
+     * are converted to custom objects when parsing.</p>
+     * <p>When {@code true}, the class named by the {@code class} or {@code x-class}
+     * field is loaded, and the JSON object is converted using either the class
+     * {@link Convertible} implementation, or a {@link Convertor} registered for
+     * that class, or the record canonical constructor.</p>
+     * <p>When {@code false}, no class is loaded, and the JSON object is always
+     * returned as a {@code Map}, including the {@code class} or {@code x-class}
+     * field, that is treated as any other field.
+     * This is recommended when parsing JSON from untrusted sources.</p>
+     *
+     * @param convertCustomObjects whether to convert JSON objects to custom objects when parsing
+     */
+    public void setConvertCustomObjects(boolean convertCustomObjects)
+    {
+        _convertCustomObjects = convertCustomObjects;
     }
 
     private void quotedEscape(Appendable buffer, String input)
@@ -970,6 +1002,9 @@ public class JSON
             else
                 next = seekTo("\"}", source);
         }
+
+        if (!isConvertCustomObjects())
+            return map;
 
         String className = (String)map.get("x-class");
         if (className == null)

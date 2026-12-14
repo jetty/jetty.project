@@ -65,7 +65,10 @@ import static java.nio.charset.StandardCharsets.UTF_8;
  * com.acme.Person person = parser.complete();
  * }</pre>
  * <p>Class {@code com.acme.Person} must either implement {@link Convertible},
- * or be mapped with a {@link Convertor} via {@link Factory#putConvertor(String, Convertor)}.</p>
+ * or be mapped with a {@link Convertor} via {@link Factory#putConvertor(String, Convertor)},
+ * or be a Java record.</p>
+ * <p>The conversion of JSON objects with a {@code class} or {@code x-class} field
+ * can be disabled via {@link Factory#setConvertCustomObjects(boolean)}.</p>
  * <p>JSON arrays are by default represented with a {@code List<Object>}, but the
  * Java representation can be customized via {@link Factory#setArrayConverter(Function)}.</p>
  */
@@ -84,6 +87,7 @@ public class AsyncJSON
         private Function<List<?>, Object> arrayConverter = list -> list;
         private boolean detailedParseException;
         private int nestingMaxDepth = 256;
+        private boolean convertCustomObjects = true;
 
         /**
          * @return the function to customize the Java representation of JSON arrays
@@ -142,6 +146,35 @@ public class AsyncJSON
             if (nestingMaxDepth <= 0)
                 throw new IllegalArgumentException("Invalid nestingMaxDepth");
             this.nestingMaxDepth = nestingMaxDepth;
+        }
+
+        /**
+         * @return whether JSON objects with a {@code class} or {@code x-class} field
+         * are converted to custom objects (default {@code true})
+         * @see #setConvertCustomObjects(boolean)
+         */
+        public boolean isConvertCustomObjects()
+        {
+            return convertCustomObjects;
+        }
+
+        /**
+         * <p>Sets whether JSON objects with a {@code class} or {@code x-class} field
+         * are converted to custom objects.</p>
+         * <p>When {@code true}, the class named by the {@code class} or {@code x-class}
+         * field is loaded, and the JSON object is converted using either the class
+         * {@link Convertible} implementation, or a {@link Convertor} registered for
+         * that class name, or the record canonical constructor.</p>
+         * <p>When {@code false}, no class is loaded, and the JSON object is always
+         * returned as a {@code Map}, including the {@code class} or {@code x-class}
+         * field, that is treated as any other field.
+         * This is recommended when parsing JSON from untrusted sources.</p>
+         *
+         * @param convertCustomObjects whether to convert JSON objects to custom objects
+         */
+        public void setConvertCustomObjects(boolean convertCustomObjects)
+        {
+            this.convertCustomObjects = convertCustomObjects;
         }
 
         /**
@@ -1138,6 +1171,9 @@ public class AsyncJSON
 
     private Object convertObject(Map<String, Object> object)
     {
+        if (!factory.isConvertCustomObjects())
+            return object;
+
         Object result = convertObject("x-class", object);
         if (result == null)
         {
