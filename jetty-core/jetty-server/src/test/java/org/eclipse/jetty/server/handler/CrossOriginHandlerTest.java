@@ -408,6 +408,34 @@ public class CrossOriginHandlerTest
     }
 
     @Test
+    public void testPreflightWithWildcardMethodsAndCredentials() throws Exception
+    {
+        String origin = "http://localhost";
+        CrossOriginHandler crossOriginHandler = new CrossOriginHandler();
+        crossOriginHandler.setAllowedOriginPatterns(Set.of(origin));
+        crossOriginHandler.setAllowCredentials(true);
+        crossOriginHandler.setAllowedMethods(Set.of("*"));
+        start(crossOriginHandler);
+
+        String request = """
+            OPTIONS / HTTP/1.1\r
+            Host: localhost\r
+            Connection: close\r
+            Access-Control-Request-Method: PUT\r
+            Origin: %s\r
+            \r
+            """.formatted(origin);
+        HttpTester.Response response = HttpTester.parseResponse(connector.getResponse(request));
+
+        assertThat(response.getStatus(), is(HttpStatus.OK_200));
+        assertTrue(response.contains(HttpHeader.ACCESS_CONTROL_ALLOW_CREDENTIALS));
+        // "*" is not a wildcard for credentialed requests: the requested
+        // method must be reflected, with Vary on the request header.
+        assertThat(response.get(HttpHeader.ACCESS_CONTROL_ALLOW_METHODS), is("PUT"));
+        assertTrue(response.get(HttpHeader.VARY).contains(HttpHeader.ACCESS_CONTROL_REQUEST_METHOD.asString()));
+    }
+
+    @Test
     public void testPUTRequestWithPreflight() throws Exception
     {
         String origin = "http://localhost";

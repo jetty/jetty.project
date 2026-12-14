@@ -61,6 +61,7 @@ public class CrossOriginHandler extends Handler.Wrapper
     private static final Logger LOG = LoggerFactory.getLogger(CrossOriginHandler.class);
     private static final PreEncodedHttpField ACCESS_CONTROL_ALLOW_CREDENTIALS_TRUE = new PreEncodedHttpField(HttpHeader.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true");
     private static final PreEncodedHttpField VARY_ORIGIN = new PreEncodedHttpField(HttpHeader.VARY, HttpHeader.ORIGIN.asString());
+    private static final PreEncodedHttpField VARY_ACCESS_CONTROL_REQUEST_METHOD = new PreEncodedHttpField(HttpHeader.VARY, HttpHeader.ACCESS_CONTROL_REQUEST_METHOD.asString());
 
     private boolean allowCredentials = false;
     private Set<String> allowedHeaders = Set.of("Content-Type");
@@ -349,7 +350,7 @@ public class CrossOriginHandler extends Handler.Wrapper
             {
                 if (LOG.isDebugEnabled())
                     LOG.debug("preflight cross-origin request {}", request);
-                handlePreflightResponse(origins, response);
+                handlePreflightResponse(origins, request, response);
                 if (!isDeliverPreflightRequests())
                 {
                     if (LOG.isDebugEnabled())
@@ -457,7 +458,7 @@ public class CrossOriginHandler extends Handler.Wrapper
         return request.getHeaders().contains(HttpHeader.SEC_WEBSOCKET_VERSION);
     }
 
-    private void handlePreflightResponse(String origins, Response response)
+    private void handlePreflightResponse(String origins, Request request, Response response)
     {
         HttpFields.Mutable headers = response.getHeaders();
         headers.put(HttpHeader.ACCESS_CONTROL_ALLOW_ORIGIN, origins);
@@ -465,7 +466,20 @@ public class CrossOriginHandler extends Handler.Wrapper
             headers.put(ACCESS_CONTROL_ALLOW_CREDENTIALS_TRUE);
         Set<String> allowedMethods = getAllowedMethods();
         if (!allowedMethods.isEmpty())
-            headers.put(accessControlAllowMethodsField);
+        {
+            // "*" is not a wildcard for credentialed requests (Fetch standard),
+            // so reflect the requested method instead of the literal "*".
+            String requestedMethod = request.getHeaders().get(HttpHeader.ACCESS_CONTROL_REQUEST_METHOD);
+            if (isAllowCredentials() && allowedMethods.contains("*") && requestedMethod != null)
+            {
+                headers.put(HttpHeader.ACCESS_CONTROL_ALLOW_METHODS, requestedMethod);
+                headers.ensureField(VARY_ACCESS_CONTROL_REQUEST_METHOD);
+            }
+            else
+            {
+                headers.put(accessControlAllowMethodsField);
+            }
+        }
         Set<String> allowedHeaders = getAllowedHeaders();
         if (!allowedHeaders.isEmpty())
             headers.put(accessControlAllowHeadersField);
