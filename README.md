@@ -55,6 +55,16 @@ $ mvn -Pfast clean install # fast build bypasses tests and other checks
 
 For more detailed information on building and contributing to the Jetty project, please see the [Contribution Guide](https://jetty.org/docs/contribution-guide/index.html).
 
+
+# Security
+
+If you believe you found a security issue, please read [the security guide](SECURITY.md) and report it via https://github.com/jetty/jetty.project/security.
+
+If you're about to report an issue in the open (e.g.: by opening a new issue at https://github.com/jetty/jetty.project/issues) please be mindful about the security implications of your issue, especially if AI helped you troubleshoot it. It is good hygiene to ask your AI agent if there are security implications before creating an issue that anyone can see.
+
+[Webtide Harbor](https://webtide.com/harbor/) provides access to early builds containing security fixes 
+
+
 # Documentation
 
 [Jetty's documentation](https://jetty.org/docs) is available on the Eclipse Jetty website.
