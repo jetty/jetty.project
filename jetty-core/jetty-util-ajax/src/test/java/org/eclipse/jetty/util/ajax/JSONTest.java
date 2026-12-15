@@ -352,6 +352,26 @@ public class JSONTest
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"+5", "0-5", "0+5", "-+5", "-0-", "0+", "[0-5]", "[0+5]", "[-+5]", "[-0-]", "[0+]", "{\"a\":0+5}"})
+    public void testParseMisplacedSignIsRejected(String input)
+    {
+        assertThrows(IllegalStateException.class, () -> json.fromJSON(input));
+        assertThrows(IllegalStateException.class, () -> json.fromJSON(new StringReader(input)));
+    }
+
+    @Test
+    public void testParseValidSigns()
+    {
+        assertEquals(-5L, json.fromJSON("-5"));
+        assertEquals(0L, json.fromJSON("-0"));
+        assertEquals(1e5, json.fromJSON("1e+5"));
+        assertEquals(1e-5, json.fromJSON("1E-5"));
+        assertEquals(-1.5e3, json.fromJSON("-1.5e+3"));
+        assertEquals(-0.5e-3, json.fromJSON("-0.5E-3"));
+        assertArrayEquals(new Object[]{-5L, 1e5, -1e-5}, (Object[])json.fromJSON("[-5,1e+5,-1E-5]"));
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"1e999", "-1e999", "1.0E400", "[1e999]", "{\"value\": 1e999}"})
     public void testParseOverflowingNumberIsRejected(String input)
     {

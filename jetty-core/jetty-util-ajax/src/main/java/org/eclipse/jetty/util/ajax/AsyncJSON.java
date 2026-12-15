@@ -1460,20 +1460,12 @@ public class AsyncJSON
             }
             else
             {
-                if (value == 0)
+                // Only one leading minus sign, for example not 0-5, 0+5 or -+5;
+                // a plus sign is only allowed in the exponent.
+                if (b == '-' && integer == 1 && !digits)
                 {
-                    if (b == '-')
-                    {
-                        if (integer == 1)
-                        {
-                            integer = -1;
-                            return true;
-                        }
-                    }
-                    else
-                    {
-                        return true;
-                    }
+                    integer = -1;
+                    return true;
                 }
             }
             return false;

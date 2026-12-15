@@ -531,7 +531,7 @@ public class AsyncJSONTest
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"--", "--1", ".5", "e0", "1a1", "3-7", "1+2", "1e0e1", "1.2.3", "-", "-.5", "-e5", "-E5"})
+    @ValueSource(strings = {"--", "--1", ".5", "e0", "1a1", "3-7", "1+2", "1e0e1", "1.2.3", "-", "-.5", "-e5", "-E5", "+5", "0-5", "0+5", "-+5", "-0-", "0+", "[0-5]", "[0+5]", "[-+5]", "[-0-]", "[0+]"})
     public void testParseInvalidNumber(String json)
     {
         byte[] bytes = json.getBytes(UTF_8);

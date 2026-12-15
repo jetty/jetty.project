@@ -1299,12 +1299,15 @@ public class JSON
                     source.next();
                     break;
                 case '-':
-                case '+':
-                    if (number != 0)
-                        throw new IllegalStateException("bad number");
+                    // Only one leading minus sign, for example not 0-5 or --5.
+                    if (digits || minus)
+                        throw new IllegalStateException("bad number in " + source);
                     minus = true;
                     source.next();
                     break;
+                case '+':
+                    // A plus sign is only allowed in the exponent.
+                    throw new IllegalStateException("bad number in " + source);
                 case '.':
                 case 'e':
                 case 'E':
