@@ -496,12 +496,12 @@ public class BasicTest extends AbstractUseCase
         Set<String> parts = new HashSet<>(StartArgs.ALL_PARTS);
         parts.remove("java");
 
-        // The forked JVM inlines properties into the @argument-file: the value is a token.
+        // --dry-run/--argfile output inlines properties into the @argument-file: the value is a token.
         CommandLineBuilder inlined = results.startArgs.getMainArgs(parts, true);
         assertThat("inlined property", inlined.getArgs(), hasItem("my.secret.marker=TOPSECRET_abc"));
 
-        // The in-process path keeps the properties file: the value is not a token; a
-        // .properties file path is passed instead.
+        // Both the in-process start and the forked-JVM launch keep the properties file: the value
+        // is not a token; a .properties file path is passed instead.
         CommandLineBuilder viaFile = results.startArgs.getMainArgs(parts, false);
         assertThat("value not inlined", viaFile.getArgs(), not(hasItem(containsString("TOPSECRET_abc"))));
         assertThat("properties file path", viaFile.getArgs(), hasItem(endsWith(".properties")));

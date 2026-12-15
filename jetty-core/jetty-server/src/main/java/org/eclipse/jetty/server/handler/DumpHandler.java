@@ -19,6 +19,7 @@ import java.io.Writer;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.Objects;
 
 import org.eclipse.jetty.http.HttpField;
 import org.eclipse.jetty.http.HttpHeader;
@@ -78,24 +79,24 @@ public class DumpHandler extends Handler.Abstract
         return _handled;
     }
 
+    /**
+     * @return the charset used to encode the dump response body, never {@code null}
+     * (defaults to {@link StandardCharsets#ISO_8859_1})
+     */
     public Charset getResponseEncoding()
     {
         return _responseEncoding;
     }
 
+    /**
+     * Set the charset used to encode the dump response body. It is also advertised in the
+     * {@code Content-Type} response header so a client decodes the body with the same charset.
+     *
+     * @param responseEncoding the response body charset, must not be {@code null}
+     */
     public void setResponseEncoding(Charset responseEncoding)
     {
-        this._responseEncoding = responseEncoding;
-    }
-
-    public void setLabel(String label)
-    {
-        this._label = label;
-    }
-
-    public String getLabel()
-    {
-        return _label;
+        this._responseEncoding = Objects.requireNonNull(responseEncoding, "responseEncoding");
     }
 
     @Override
@@ -187,7 +188,8 @@ public class DumpHandler extends Handler.Abstract
                 return true;
             }
 
-            response.getHeaders().put(HttpHeader.CONTENT_TYPE, MimeTypes.Type.TEXT_HTML.asString());
+            response.getHeaders().put(HttpHeader.CONTENT_TYPE,
+                MimeTypes.Type.TEXT_HTML.asString() + ";charset=" + _responseEncoding.name());
 
             ByteArrayOutputStream buf = new ByteArrayOutputStream(2048);
             Writer writer = new OutputStreamWriter(buf, _responseEncoding);

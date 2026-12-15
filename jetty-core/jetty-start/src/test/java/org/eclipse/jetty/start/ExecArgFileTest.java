@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -62,9 +63,11 @@ public class ExecArgFileTest
             // the secret IS in the argfile ...
             assertThat(Files.readString(argFile), containsString(SECRET));
 
-            // ... but the launch command line is only "java @argfile" and never names the secret
-            List<String> launch = List.of(CommandLineBuilder.findJavaBin(), "@" + argFile.toAbsolutePath());
+            // ... but the real forked-JVM launch command (as Main builds it) is only
+            // "java @argfile" and never names the secret.
+            List<String> launch = main.buildExecCommand(CommandLineBuilder.findJavaBin(), argFile);
             assertThat(launch, not(hasItem(containsString(SECRET))));
+            assertThat(launch, hasSize(2));
             assertThat(launch.get(1), is("@" + argFile.toAbsolutePath()));
         }
         finally

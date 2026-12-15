@@ -132,7 +132,9 @@ checkDirSafe()
   # Owner uid and permission bits of the target (-L follows a symlinked JETTY_RUN, matching the
   # -O test below), supporting both GNU (-c) and BSD/macOS (-f) stat.
   OWNER=$(stat -L -c '%u' "$DIR" 2>/dev/null) || OWNER=$(stat -L -f '%u' "$DIR" 2>/dev/null)
-  MODE=$(stat -L -c '%a' "$DIR" 2>/dev/null) || MODE=$(stat -L -f '%Lp' "$DIR" 2>/dev/null)
+  # GNU %a yields the full octal mode (sticky bit included); BSD/macOS %Lp is only the rwx bits,
+  # so pair it with %Mp (the suid/sgid/sticky digit) or a 1777 directory would read as 777.
+  MODE=$(stat -L -c '%a' "$DIR" 2>/dev/null) || MODE=$(stat -L -f '%Mp%Lp' "$DIR" 2>/dev/null)
 
   # When we run as root and will drop privileges to JETTY_USER, a directory owned by that user
   # is safe too: the server runs as JETTY_USER anyway, so JETTY_USER owning it grants no extra
@@ -326,11 +328,17 @@ dumpEnv()
   echo "JETTY_USER            =  $JETTY_USER"
   echo "USE_START_STOP_DAEMON =  $USE_START_STOP_DAEMON"
   echo "START_STOP_DAEMON     =  $START_STOP_DAEMON_AVAILABLE"
+}
 
-  # The effective command line now lives in the argfile rather than on the process arguments, so
-  # it no longer shows above as RUN_ARGS.  Print the argfile's contents to restore that view, but
-  # only under DEBUG: it can hold secrets (for example start.d/ssl.ini passwords), which is why
-  # they are kept off the command line in the first place.
+# The effective command line now lives in the argfile rather than on the process arguments, so it
+# no longer shows in dumpEnv as RUN_ARGS.  Print the argfile's contents to restore that view, but
+# only under DEBUG: it can hold secrets (for example start.d/ssl.ini passwords), which is why they
+# are kept off the command line in the first place.  Call this after generateArgFile has (re)built
+# the file for start/run, and from check/status where a running server's file still exists - not
+# from the top-level dumpEnv, which runs before generateArgFile and would show a stale or missing
+# file.
+dumpArgFile()
+{
   if (( DEBUG )) && [ -r "$JETTY_ARGFILE" ]
   then
     echo "JETTY_ARGFILE content =  (effective command line)"
@@ -480,9 +488,14 @@ if [ ! -d "$JETTY_RUN" ] ; then
   chmod go-w "$JETTY_RUN"
 fi
 
-# $JETTY_RUN may be a pre-existing, shared directory; make sure no other user can tamper with
-# the (possibly secret-bearing) argfile and other files we place there.
-checkDirSafe "$JETTY_RUN"
+# Resolve JETTY_RUN to its physical path so the pid, state, and argfile we place there are all
+# addressed through a symlink-free path.  checkDirSafe (called from start/run below) can then
+# vouch for the same directory the JVM later opens the argfile from by name, closing the window
+# where a symlinked component of JETTY_RUN is repointed between the check and the read.
+if RESOLVED_JETTY_RUN=$(cd -P "$JETTY_RUN" 2>/dev/null && pwd -P)
+then
+  JETTY_RUN="$RESOLVED_JETTY_RUN"
+fi
 
 #####################################################
 # define start log location
@@ -676,6 +689,9 @@ generateArgFile()
   then
     echo "WARNING: Disable console-capture module for best DEBUG results"
   fi
+
+  # Show the freshly generated effective command line under DEBUG (replaces the old RUN_ARGS view).
+  dumpArgFile
 }
 
 if (( DEBUG ))
@@ -707,6 +723,12 @@ case "$ACTION" in
     then
       rm $JETTY_STATE
     fi
+
+    # $JETTY_RUN may be a pre-existing, shared directory; refuse to write the (possibly
+    # secret-bearing) argfile into one another user could tamper with.  Checked here rather
+    # than at the top level so stop/check/status/restart - which never write the argfile -
+    # keep working against a directory an earlier release created.
+    checkDirSafe "$JETTY_RUN"
 
     # Generate the argfile only now that NO_START and the already-running check have passed.
     generateArgFile
@@ -852,6 +874,7 @@ case "$ACTION" in
       exit 1
     fi
 
+    checkDirSafe "$JETTY_RUN"
     generateArgFile
     ${JAVA} $JETTY_SYS_PROPS @"$JETTY_ARGFILE_ARG" > /dev/null &
     ;;
@@ -865,6 +888,7 @@ case "$ACTION" in
     fi
     echo
     dumpEnv
+    dumpArgFile
     echo
 
     if running "$JETTY_PID"

@@ -222,7 +222,7 @@ Since the module defines an `[exec]` section, it will fork _another_ JVM when Je
 This means that when you start Jetty, there will be _two_ JVMs running: one created by you when you run `java -jar $JETTY_HOME/start.jar`, and another forked by the Jetty start mechanism with the JVM options you specified (that cannot be applied to an already running JVM).
 
 The forked JVM is launched via a Java _arguments file_ (`java @<file>`) rather than by expanding every argument onto its command line, so that configuration values (for example passwords from `+start.d/*.ini+`, or the stop key) stay out of the publicly visible process arguments.
-The arguments file is created with restrictive permissions in `${jetty.base}` (or in `jetty.server.tempDirectory` when that is set), and removed when the JVM exits.
+The arguments file is created in the JVM temporary directory (`java.io.tmpdir`), with restrictive permissions (`0600` where the filesystem supports it), for the life of the server, and removed when the start JVM exits normally.
 
 Again, you can <<configure-dry-run,display the JVM command line>> to verify that it is correct.
 
@@ -510,8 +510,9 @@ This step produces a list of _enabled_ modules; for each enabled module all its 
 The Jetty start mechanism carries your configuration into the server: property values, filesystem paths such as `$JETTY_BASE` and `$JETTY_HOME`, class-path and module-path entries, and any `-D` system properties.
 When a second JVM is forked (see the steps above), that configuration is passed to the forked JVM as well.
 
-Non-ASCII property _values_ configured in `+*.ini+` files (for example a keystore password) are carried losslessly, whatever the operating system's character encoding.
-Filesystem paths and command-line or `-D` values are different: they are carried using the JVM's native character encoding (the `native.encoding` system property), which is UTF-8 on most modern systems, a legacy code page on a Windows system that has not enabled UTF-8, and ASCII under a `LANG=C` or `POSIX` locale.
+Non-ASCII property _values_ configured in `+*.ini+` files (for example a keystore password) are carried losslessly, whatever the operating system's character encoding, by the in-process start and by a forked JVM (`--exec`): in both the values travel through a properties file rather than the command line.
+This does not hold for `--argfile` output, and therefore for `jetty.sh` (which launches via that argument file): there the property values are inlined using the JVM's native character encoding, so a non-ASCII value can be corrupted under a non-UTF-8 locale, exactly as it was on the pre-argument-file command line.
+Filesystem paths and command-line or `-D` values are always carried using the JVM's native character encoding (the `native.encoding` system property), which is UTF-8 on most modern systems, a legacy code page on a Windows system that has not enabled UTF-8, and ASCII under a `LANG=C` or `POSIX` locale.
 
 [CAUTION]
 ====

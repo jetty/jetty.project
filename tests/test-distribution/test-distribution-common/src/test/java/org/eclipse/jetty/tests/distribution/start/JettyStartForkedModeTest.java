@@ -116,7 +116,7 @@ public class JettyStartForkedModeTest extends AbstractJettyHomeTest
                 <Set name="contextPath">/dump</Set>
                 <Set name="handler">
                   <New class="org.eclipse.jetty.server.handler.DumpHandler">
-                    <Set name="label"><Property name="test.marker" default="(test.marker unset)"/></Set>
+                    <Arg><Property name="test.marker" default="(test.marker unset)"/></Arg>
                     <Set name="responseEncoding">
                       <Get class="java.nio.charset.StandardCharsets" name="UTF_8"/>
                     </Set>
@@ -283,9 +283,9 @@ public class JettyStartForkedModeTest extends AbstractJettyHomeTest
         }
 
         ContentResponse response = client.GET(uri);
-        // DumpHandler wrote the body in the configured response encoding (UTF-8); decode explicitly
-        // (the response declares no charset, so getContentAsString() would use a default).
-        String body = new String(response.getContent(), UTF_8);
+        // DumpHandler advertises its response charset in the Content-Type header, so
+        // getContentAsString() decodes the UTF-8 body correctly (this also exercises that header).
+        String body = response.getContentAsString();
         return substringBetween(body, "<h1>", "</h1>");
     }
 

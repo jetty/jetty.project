@@ -436,6 +436,169 @@ public class JettyShStartTest extends AbstractJettyHomeTest
         }
     }
 
+    /**
+     * Issue #14005 (security control): jetty.sh refuses to start when {@code JETTY_RUN} is group-
+     * or world-writable without the sticky bit, because another user could swap the secret-bearing
+     * argfile for one that injects JVM options. The check runs before the argfile is generated, so
+     * nothing is written. {@code stop} (which never writes the argfile) must still work, confirming
+     * the check is scoped to start/run and does not break an already-running service's shutdown.
+     */
+    @Test
+    public void testStartRefusesWorldWritableRunDir() throws Exception
+    {
+        ImageFromDSL jettyImage = basicRootUbuntuImage("base-basic-run-0777");
+        ensureParentImagesExist(jettyImage);
+
+        try (GenericContainer<?> genericContainer = new GenericContainer<>(jettyImage))
+        {
+            startShellContainer(genericContainer);
+
+            Container.ExecResult chmod = genericContainer.execInContainer("chmod", "0777", "/var/test/jetty-base");
+            assertThat(asReason(chmod, "chmod 0777"), chmod.getExitCode(), is(0));
+
+            Container.ExecResult result = genericContainer.execInContainer("/var/test/jetty-home/bin/jetty.sh", "start");
+            assertThat(asReason(result, "jetty.sh start"), result.getExitCode(), is(1));
+            assertThat("refusal message", result.getStderr(),
+                containsString("group- or world-writable without the sticky bit"));
+
+            Container.ExecResult argFile = genericContainer.execInContainer("test", "-f", JETTY_ARGFILE);
+            assertThat("no argfile should be created when the run dir is refused", argFile.getExitCode(), is(1));
+
+            // stop no longer runs checkDirSafe, so the refusal must not reach it (it fails only
+            // because there is no running server to stop).
+            Container.ExecResult stop = genericContainer.execInContainer("/var/test/jetty-home/bin/jetty.sh", "stop");
+            assertThat("stop must not hit the run-dir refusal", stop.getStderr(),
+                not(containsString("sticky bit")));
+        }
+    }
+
+    /**
+     * Issue #14005 (security control): a world-writable {@code JETTY_RUN} <em>with</em> the sticky
+     * bit (as {@code /tmp} has) is accepted, since other users cannot replace files they do not own.
+     */
+    @Test
+    public void testStartAllowsStickyRunDir() throws Exception
+    {
+        ImageFromDSL jettyImage = basicRootUbuntuImage("base-basic-run-1777");
+        ensureParentImagesExist(jettyImage);
+
+        try (GenericContainer<?> genericContainer = new GenericContainer<>(jettyImage))
+        {
+            startShellContainer(genericContainer);
+
+            Container.ExecResult chmod = genericContainer.execInContainer("chmod", "1777", "/var/test/jetty-base");
+            assertThat(asReason(chmod, "chmod 1777"), chmod.getExitCode(), is(0));
+
+            Container.ExecResult result = genericContainer.execInContainer("/var/test/jetty-home/bin/jetty.sh", "start");
+            assertThat(asReason(result, "jetty.sh start"), result.getExitCode(), is(0));
+            Awaitility.await().atMost(Duration.ofSeconds(5)).until(result::getStdout,
+                allOf(
+                    containsString("Starting Jetty:"),
+                    containsString("\nOK ")
+                ));
+
+            Container.ExecResult argFile = genericContainer.execInContainer("test", "-f", JETTY_ARGFILE);
+            assertThat("argfile should exist on a sticky run dir", argFile.getExitCode(), is(0));
+
+            genericContainer.execInContainer("/var/test/jetty-home/bin/jetty.sh", "stop");
+        }
+    }
+
+    /**
+     * Issue #14005: when argfile generation fails (here, a {@code start.d} ini enabling a module
+     * that does not exist), jetty.sh aborts with a non-zero exit and leaves no partial,
+     * possibly secret-bearing file behind.
+     */
+    @Test
+    public void testStartFailsAndLeavesNoArgFileOnBrokenConfig() throws Exception
+    {
+        ImageFromDSL jettyImage = basicRootUbuntuImage("base-basic-broken-config");
+        ensureParentImagesExist(jettyImage);
+
+        try (GenericContainer<?> genericContainer = new GenericContainer<>(jettyImage))
+        {
+            startShellContainer(genericContainer);
+
+            Container.ExecResult inject = genericContainer.execInContainer("/bin/sh", "-c",
+                "printf '%s\\n' '--module=this-module-does-not-exist' > /var/test/jetty-base/start.d/zzz-broken.ini");
+            assertThat(asReason(inject, "inject broken module"), inject.getExitCode(), is(0));
+
+            Container.ExecResult result = genericContainer.execInContainer("/var/test/jetty-home/bin/jetty.sh", "start");
+            assertThat(asReason(result, "jetty.sh start"), result.getExitCode(), is(1));
+            assertThat("generation failure message", result.getStderr(),
+                containsString("unable to generate"));
+
+            Container.ExecResult argFile = genericContainer.execInContainer("test", "-f", JETTY_ARGFILE);
+            assertThat("no argfile should remain after a failed start", argFile.getExitCode(), is(1));
+        }
+    }
+
+    /**
+     * Issue #14005: a stale argfile left by a crashed server (a normal stop removes it) does not
+     * block a fresh start. generateArgFile removes any existing file before recreating it with
+     * {@code O_EXCL}, so the start succeeds and the stale content is replaced.
+     */
+    @Test
+    public void testStartSucceedsOverStaleArgFile() throws Exception
+    {
+        ImageFromDSL jettyImage = basicRootUbuntuImage("base-basic-stale-argfile");
+        ensureParentImagesExist(jettyImage);
+
+        try (GenericContainer<?> genericContainer = new GenericContainer<>(jettyImage))
+        {
+            startShellContainer(genericContainer);
+
+            Container.ExecResult plant = genericContainer.execInContainer("/bin/sh", "-c",
+                "printf '%s\\n' 'STALE-LEFTOVER-CONTENT' > " + JETTY_ARGFILE + " && chmod 0600 " + JETTY_ARGFILE);
+            assertThat(asReason(plant, "plant stale argfile"), plant.getExitCode(), is(0));
+
+            Container.ExecResult result = genericContainer.execInContainer("/var/test/jetty-home/bin/jetty.sh", "start");
+            assertThat(asReason(result, "jetty.sh start"), result.getExitCode(), is(0));
+            Awaitility.await().atMost(Duration.ofSeconds(5)).until(result::getStdout,
+                allOf(
+                    containsString("Starting Jetty:"),
+                    containsString("\nOK ")
+                ));
+
+            Container.ExecResult content = genericContainer.execInContainer("cat", JETTY_ARGFILE);
+            assertThat(asReason(content, "cat " + JETTY_ARGFILE), content.getExitCode(), is(0));
+            assertThat("stale content must be gone", content.getStdout(), not(containsString("STALE-LEFTOVER-CONTENT")));
+            assertThat("argfile regenerated", content.getStdout(), containsString("XmlConfiguration"));
+
+            genericContainer.execInContainer("/var/test/jetty-home/bin/jetty.sh", "stop");
+        }
+    }
+
+    /**
+     * A basic root-owned Ubuntu JETTY_BASE (http + ee10-deploy) for the jetty.sh failure-path
+     * tests. Each gets its own image tag so testcontainers caches them independently.
+     */
+    private ImageFromDSL basicRootUbuntuImage(String tag)
+    {
+        ImageOS osImage = new ImageOSUbuntuJammyJDK17();
+        ImageFromDSL userImage = new ImageUserRoot(osImage);
+        return new ImageFromDSL(userImage, tag, builder ->
+            builder
+                .from(userImage.getDockerImageName())
+                .run("java -jar ${JETTY_HOME}/start.jar --add-modules=http,ee10-deploy")
+                .build());
+    }
+
+    /**
+     * Start a container with the shared shell/wait configuration used by the jetty.sh tests
+     * (a trivial listener on port 80 so testcontainers' running check passes, plus 8080 exposed).
+     */
+    private void startShellContainer(GenericContainer<?> container)
+    {
+        container.setWaitStrategy(new ShellStrategy().withCommand("id"));
+        container.withExposedPorts(80, 8080)
+            .withCommand("/bin/sh", "-c", "while true; do pwd | nc -l -p 80; done")
+            .withStartupAttempts(2)
+            .withLogConsumer(new Slf4jLogConsumer(LOG))
+            .withStartupCheckStrategy(new IsRunningStartupCheckStrategy())
+            .start();
+    }
+
     private void ensureParentImagesExist(ImageFromDSL jettyImage)
     {
         // The build stack for images

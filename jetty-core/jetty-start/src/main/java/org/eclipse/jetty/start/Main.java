@@ -315,6 +315,21 @@ public class Main
     }
 
     /**
+     * The command line used to launch the forked (second) JVM: only the {@code java} binary and the
+     * {@code @<argfile>} reference, so the child's configuration (and any secrets it carries) stays
+     * off the visible process arguments. Exposed so a test can assert on the exact launch command
+     * rather than on a list it builds itself.
+     *
+     * @param javaBin the resolved {@code java} executable
+     * @param argFile the argument file to hand the child
+     * @return the forked JVM command line
+     */
+    List<String> buildExecCommand(String javaBin, Path argFile)
+    {
+        return List.of(javaBin, "@" + argFile.toAbsolutePath());
+    }
+
+    /**
      * The platform native encoding, exposed as the {@code native.encoding} system property. This is
      * the charset the {@code java} launcher uses to decode an {@code @argument-file} back into
      * {@code argv}, and it is locale-driven; it is NOT {@code file.encoding} /
@@ -710,7 +725,7 @@ public class Main
                     System.getProperty("java.home") + ")");
 
             Path argFile = writeExecArgFile(cmd);
-            ProcessBuilder pbuilder = new ProcessBuilder(javaBin, "@" + argFile.toAbsolutePath());
+            ProcessBuilder pbuilder = new ProcessBuilder(buildExecCommand(javaBin, argFile));
             StartLog.endStartLog();
             final Process process = pbuilder.start();
             Runtime.getRuntime().addShutdownHook(new Thread(() ->
