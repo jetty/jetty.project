@@ -62,7 +62,7 @@ public class ConstraintSecurityHandler extends SecurityHandler implements Constr
 {
     private static final Logger LOG = LoggerFactory.getLogger(SecurityHandler.class); // use same as SecurityHandler
 
-    private static final String OMISSION_SUFFIX = ".omission";
+    private static final String OMISSION_SUFFIX = ",omission";
     /**
      * Used as a key in various {@code Map} in this class (to avoid null keys).
      * This cannot be used as a value in a web.xml or in the public constraint API.
@@ -564,13 +564,13 @@ public class ConstraintSecurityHandler extends SecurityHandler implements Constr
 
     /**
      * Constraints that name method omissions are dealt with differently.
-     * We create an entry in the mappings with key "&lt;method&gt;.omission". This entry
+     * We create an entry in the mappings with key "&lt;method&gt;,omission". This entry
      * is only ever combined with other omissions for the same method to produce a
      * consolidated Constraint. Then, when we wish to find the relevant constraints for
      * a given Request (in prepareConstraintInfo()), we consult 3 types of entries in
      * the mappings: an entry that names the method of the Request specifically, an
      * entry that names constraints that apply to all methods, entries of the form
-     * &lt;method&gt;.omission, where the method of the Request is not named in the omission.
+     * &lt;method&gt;,omission, where the method of the Request is not named in the omission.
      *
      * @param mapping the constraint mapping
      * @param mappings the mappings of roles
@@ -584,7 +584,7 @@ public class ConstraintSecurityHandler extends SecurityHandler implements Constr
 
     private String toMethodOmissions(ConstraintMapping mapping)
     {
-        return String.join(".", mapping.getMethodOmissions()) + OMISSION_SUFFIX;
+        return String.join(",", mapping.getMethodOmissions()) + OMISSION_SUFFIX;
     }
 
     @Override
@@ -648,7 +648,7 @@ public class ConstraintSecurityHandler extends SecurityHandler implements Constr
             // Each key is either:
             //  - an exact method name
             //  - `*` which means that the constraint applies to every method
-            //  - a name of the form <method>.<method>.<method>.omission, which means it applies to every method EXCEPT those named
+            //  - a name of the form <method>,<method>,<method>,omission, which means it applies to every method EXCEPT those named
             if (methodMappings.get(ALL_METHODS_KEY) != null)
                 continue; // can't be any uncovered methods for this url path
 
@@ -704,7 +704,7 @@ public class ConstraintSecurityHandler extends SecurityHandler implements Constr
     }
 
     /**
-     * Given a string of the form <code>&lt;method&gt;.&lt;method&gt;.omission</code>
+     * Given a string of the form <code>&lt;method&gt;,&lt;method&gt;,omission</code>
      * split out the individual method names.
      *
      * @param omission the method
@@ -715,7 +715,7 @@ public class ConstraintSecurityHandler extends SecurityHandler implements Constr
         if (omission == null || !omission.endsWith(OMISSION_SUFFIX))
             return Collections.emptySet();
 
-        String[] strings = omission.split("\\.");
+        String[] strings = omission.split(",");
         return new HashSet<>(Arrays.asList(strings).subList(0, strings.length - 1));
     }
 
