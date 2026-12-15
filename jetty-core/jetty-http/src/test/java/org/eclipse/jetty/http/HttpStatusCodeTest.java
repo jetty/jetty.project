@@ -14,12 +14,30 @@
 package org.eclipse.jetty.http;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class HttpStatusCodeTest
 {
+    @ParameterizedTest
+    @ValueSource(ints = {100, 200, 404, 599, 999})
+    public void testIsStatusCode(int code)
+    {
+        assertTrue(HttpStatus.isStatusCode(code), "Valid code: " + code);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {Integer.MIN_VALUE, -1, 0, 1, 99, 1000, 1001, Integer.MAX_VALUE})
+    public void testIsNotStatusCode(int code)
+    {
+        assertFalse(HttpStatus.isStatusCode(code), "Invalid code: " + code);
+    }
+
     @Test
     public void testInvalidGetCode()
     {
