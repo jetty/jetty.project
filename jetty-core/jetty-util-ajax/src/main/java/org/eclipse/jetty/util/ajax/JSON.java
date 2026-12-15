@@ -75,8 +75,6 @@ import org.eclipse.jetty.util.TypeUtil;
  * <p>If a JSON object has a {@code class} field, then a Java class for that
  * name is loaded and the method {@link #convertTo(Class, Map)} is used to find
  * a {@link JSON.Convertor} for that class.</p>
- * <p>If a JSON object has a {@code x-class} field then a direct lookup for a
- * {@link JSON.Convertor} for that class name is done (without loading the class).</p>
  * <p>The conversion of JSON objects with a {@code class} or {@code x-class} field
  * can be disabled via {@link #setConvertCustomObjects(boolean)}.</p>
  */
