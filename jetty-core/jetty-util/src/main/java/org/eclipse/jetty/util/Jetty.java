@@ -85,8 +85,8 @@ public class Jetty
         {
             // the build writes the git commit time here, e.g. 2026-12-01T10:15:30Z
             Instant instant = (StringUtil.isBlank(timestamp) || timestamp.startsWith("$"))
-                ? Instant.ofEpochMilli(System.currentTimeMillis()) : Instant.parse(timestamp);
-            return instant.toString();
+                ? Instant.now() : Instant.parse(timestamp);
+            return instant.truncatedTo(ChronoUnit.SECONDS).toString();
         }
         catch (DateTimeParseException e)
         {
