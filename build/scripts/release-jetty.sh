@@ -74,6 +74,17 @@ read -e -p "Previous Version ? " PREV_VER
 TAG_NAME="jetty-$VER_RELEASE"
 PREV_TAG="jetty-$PREV_VER"
 
+# Maven Central goes through njord, anything else is a plain maven deploy
+if proceedyn "Deploy to Maven Central (njord)? (Y/n)" y; then
+    DEPLOY_TARGET="central"
+    DEPLOY_TARGET_DESC="Maven Central (njord)"
+else
+    DEPLOY_TARGET="other"
+    read -e -i "https://xxxx.webtide.com" -p "Maven repository URL ? " DEPLOY_REPO_URL
+    read -e -i "jetty-staging" -p "Maven repository server id (settings.xml) ? " DEPLOY_REPO_ID
+    DEPLOY_TARGET_DESC="$DEPLOY_REPO_ID :: $DEPLOY_REPO_URL"
+fi
+
 # Ensure tag doesn't exist (yet)
 git rev-parse --quiet --verify "$TAG_NAME" 2>&1 > /dev/null
 if [ $? -eq 0 ] ; then
@@ -112,6 +123,7 @@ echo "Tag name         : $TAG_NAME"
 echo "Previous Tag name: $PREV_TAG"
 echo "MAVEN_OPTS       : $MAVEN_OPTS"
 echo "Maven Deploy Opts: $DEPLOY_OPTS"
+echo "Deploy Target    : $DEPLOY_TARGET_DESC"
 
 reportMavenTestFailures() {
     failFiles=$(egrep -lr --include="*.txt" -E "^Tests .* FAILURE" .)
@@ -168,9 +180,16 @@ if proceedyn "Are you sure you want to release using above? (y/N)" n; then
     fi
 
     # This is equivalent to 'mvn release:perform'
-    if proceedyn "Build/Deploy from tag $TAG_NAME? (Y/n)" y; then
-        mvn clean deploy -Peclipse-release $DEPLOY_OPTS
-        mvn njord:publish -Ddrop=false $DEPLOY_OPTS
+    if proceedyn "Build/Deploy from tag $TAG_NAME to $DEPLOY_TARGET_DESC? (Y/n)" y; then
+        if [ "$DEPLOY_TARGET" == "central" ] ; then
+            mvn clean deploy -Peclipse-release $DEPLOY_OPTS
+            mvn njord:publish -Ddrop=false $DEPLOY_OPTS
+        else
+            echo "Credentials come from the <server> with id $DEPLOY_REPO_ID in your ~/.m2/settings.xml"
+            mvn clean deploy -Peclipse-release $DEPLOY_OPTS \
+                -Dnjord.enabled=false \
+                -DaltDeploymentRepository="$DEPLOY_REPO_ID::$DEPLOY_REPO_URL"
+        fi
     fi
     if proceedyn "Update working directory for $VER_NEXT? (Y/n)" y; then
         echo "Update VERSION.txt for $VER_NEXT"
@@ -201,10 +220,6 @@ if proceedyn "Are you sure you want to release using above? (y/N)" n; then
             -Dwebtide.release.tools.tagVersionPrior=$PREV_TAG -e
     fi
 
-    # here we need to add something to publish to our staging repo
-    # mvn njord:publish -Dnjord.drop=false -Dnjord.publisher=deploy -DaltDeploymentRepository=jetty-staging::https://repository.webtide.net/repository/release-staging/
-    # need an entry in settings.xml for id jetty-staging
-        
 else
     echo "Not performing release"
 fi
