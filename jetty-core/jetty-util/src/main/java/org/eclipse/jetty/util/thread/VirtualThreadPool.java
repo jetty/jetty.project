@@ -267,51 +267,92 @@ public class VirtualThreadPool extends ContainerLifeCycle implements ThreadPool,
     @Override
     public boolean tryExecute(Runnable task)
     {
+        Executor executor = _virtualExecutor;
+        if (!isRunning() || executor == null)
+            return false;
+
+        Semaphore semaphore = _semaphore;
+        if (semaphore == null)
+        {
+            try
+            {
+                executor.execute(task);
+                return true;
+            }
+            catch (RejectedExecutionException x)
+            {
+                return false;
+            }
+        }
+
+        if (!semaphore.tryAcquire())
+            return false;
+
         try
         {
-            execute(task);
-            return true;
-        }
-        catch (RejectedExecutionException e)
-        {
-            LOG.warn("tryExecute {} failed", _name, e);
-        }
-        return false;
-    }
-
-    @Override
-    public void execute(Runnable task)
-    {
-        Runnable job = task;
-        Semaphore semaphore = _semaphore;
-        if (semaphore != null)
-        {
-            job = () ->
+            executor.execute(() ->
             {
                 try
                 {
-                    // The caller of execute(Runnable) cannot be blocked,
-                    // as it is unknown whether it is a virtual thread.
-                    // But this is a virtual thread, so acquiring a permit here
-                    // blocks the virtual thread but does not pin the carrier.
-                    semaphore.acquire();
                     task.run();
-                }
-                catch (InterruptedException x)
-                {
-                    // Likely stopping this component, exit.
-                    if (LOG.isDebugEnabled())
-                        LOG.debug("interrupted while waiting for permit {}", task, x);
                 }
                 finally
                 {
                     semaphore.release();
                 }
-            };
+            });
+            return true;
         }
+        catch (Throwable x)
+        {
+            semaphore.release();
+            if (x instanceof RejectedExecutionException)
+                return false;
+            throw x;
+        }
+    }
+
+    @Override
+    public void execute(Runnable task)
+    {
         Executor executor = _virtualExecutor;
         if (!isRunning() || executor == null)
             throw new RejectedExecutionException("not running");
-        executor.execute(job);
+
+        Semaphore semaphore = _semaphore;
+        if (semaphore == null)
+        {
+            executor.execute(task);
+            return;
+        }
+
+        executor.execute(() ->
+        {
+            try
+            {
+                // The caller of execute(Runnable) cannot be blocked,
+                // as it is unknown whether it is a virtual thread.
+                // But this is a virtual thread, so acquiring a permit here
+                // blocks the virtual thread but does not pin the carrier.
+                semaphore.acquire();
+            }
+            catch (InterruptedException x)
+            {
+                // Likely stopping this component, exit.
+                if (LOG.isDebugEnabled())
+                    LOG.debug("interrupted while waiting for permit {}", task, x);
+                ThreadPool.reject(task, x);
+                return;
+            }
+
+            try
+            {
+                task.run();
+            }
+            finally
+            {
+                semaphore.release();
+            }
+        });
     }
 }

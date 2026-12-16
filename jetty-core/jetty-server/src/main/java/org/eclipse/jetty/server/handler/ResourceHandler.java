@@ -52,7 +52,6 @@ public class ResourceHandler extends Handler.Wrapper
     //    - current context' mime types
     //    - Default stylesheet (needs Resource impl for classpath resources)
     //    - request ranges
-    //    - a way to configure caching or not
     private static final Logger LOG = LoggerFactory.getLogger(ResourceHandler.class);
     private static final int DEFAULT_BUFFER_SIZE = 32768;
     private static final boolean DEFAULT_USE_DIRECT_BUFFERS = true;
@@ -65,6 +64,7 @@ public class ResourceHandler extends Handler.Wrapper
     private List<String> _welcomes = List.of("index.html");
     private int _minMappedFileSize = -1;
     private int _maxMappedFileSize = -1;
+    private long _cacheValidationTime = Duration.ofSeconds(1).toMillis();
 
     public ResourceHandler()
     {
@@ -153,7 +153,7 @@ public class ResourceHandler extends Handler.Wrapper
             contentFactory = new FileMappingHttpContentFactory(contentFactory, getMinMappedFileSize(), getMaxMappedFileSize());
         contentFactory = new VirtualHttpContentFactory(contentFactory, getStyleSheet(), "text/css", byteBufferPool);
         contentFactory = new PreCompressedHttpContentFactory(contentFactory, getPrecompressedFormats());
-        contentFactory = new ValidatingCachingHttpContentFactory(contentFactory, Duration.ofSeconds(1).toMillis(), byteBufferPool);
+        contentFactory = new ValidatingCachingHttpContentFactory(contentFactory, getCacheValidationTime(), byteBufferPool);
         return contentFactory;
     }
 
@@ -221,6 +221,15 @@ public class ResourceHandler extends Handler.Wrapper
     public String getCacheControl()
     {
         return _resourceService.getCacheControl();
+    }
+
+    /**
+     * @return the time in milliseconds between checks that a cached resource has not changed on disk;
+     * or {@code -1} to never check; or {@code 0} to check on every request.
+     */
+    public long getCacheValidationTime()
+    {
+        return _cacheValidationTime;
     }
 
     /**
@@ -329,6 +338,18 @@ public class ResourceHandler extends Handler.Wrapper
     public void setCacheControl(String cacheControl)
     {
         _resourceService.setCacheControl(cacheControl);
+    }
+
+    /**
+     * @param cacheValidationTime the time in milliseconds between checks that a cached resource has not changed
+     *                            on disk; or {@code -1} to never check; or {@code 0} to check on every request.
+     *                            Defaults to 1000.
+     */
+    public void setCacheValidationTime(long cacheValidationTime)
+    {
+        if (isRunning())
+            throw new IllegalStateException("Unable to set when started " + this);
+        _cacheValidationTime = cacheValidationTime;
     }
 
     /**

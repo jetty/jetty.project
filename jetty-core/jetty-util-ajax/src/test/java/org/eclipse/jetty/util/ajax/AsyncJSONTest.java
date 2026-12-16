@@ -552,6 +552,48 @@ public class AsyncJSONTest
         assertEquals(CustomConvertor.class.getName(), map2.get("class"));
     }
 
+    @Test
+    public void testConvertCustomObjects()
+    {
+        AsyncJSON.Factory factory = new AsyncJSON.Factory();
+        assertTrue(factory.isConvertCustomObjects());
+        factory.putConvertor(CustomConvertor.class.getName(), new CustomConvertor());
+
+        String json = """
+            {
+              "convertible": {"class": "%s", "field": "value"},
+              "convertor": {"x-class": "%s"},
+              "record": {"class": "%s", "name": "Jetty", "age": 30}
+            }
+            """.formatted(CustomConvertible.class.getName(), CustomConvertor.class.getName(), Person.class.getName());
+
+        AsyncJSON parser = factory.newAsyncJSON();
+        assertTrue(parser.parse(UTF_8.encode(json)));
+        Map<String, Object> converted = parser.complete();
+        assertInstanceOf(CustomConvertible.class, converted.get("convertible"));
+        assertInstanceOf(CustomConvertor.Custom.class, converted.get("convertor"));
+        assertInstanceOf(Person.class, converted.get("record"));
+
+        factory.setConvertCustomObjects(false);
+        assertFalse(factory.isConvertCustomObjects());
+
+        JSONTest.RecordingClassLoader classLoader = new JSONTest.RecordingClassLoader();
+        Map<String, Object> parsed = classLoader.run(() ->
+        {
+            AsyncJSON asyncJSON = factory.newAsyncJSON();
+            assertTrue(asyncJSON.parse(UTF_8.encode(json)));
+            return asyncJSON.complete();
+        });
+
+        // No class has been looked up.
+        assertThat(classLoader.getLoadedClassNames().toString(), classLoader.getLoadedClassNames().isEmpty());
+
+        // The objects are not converted, and the class fields are retained.
+        assertEquals(Map.of("class", CustomConvertible.class.getName(), "field", "value"), parsed.get("convertible"));
+        assertEquals(Map.of("x-class", CustomConvertor.class.getName()), parsed.get("convertor"));
+        assertEquals(Map.of("class", Person.class.getName(), "name", "Jetty", "age", 30L), parsed.get("record"));
+    }
+
     public static class CustomConvertible implements JSON.Convertible
     {
         private Object field;

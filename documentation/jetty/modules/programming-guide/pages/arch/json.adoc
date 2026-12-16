@@ -65,7 +65,7 @@ By default, numbers are `Long` when they are integer (without a fractional part)
 
 The Jetty JSON library supports converting JSON object into custom objects, using the `class` field (or the `x-class` field, in case `class` cannot be used).
 
-The Java class specified in the `class` or `x-class` field must either implement `JSON.Convertible` or be mapped to a `JSON.Convertor` in the `JSON` instance or the `AsyncJSON.Factory` instance.
+The Java class specified in the `class` or `x-class` field must either be a Java record or implement `JSON.Convertible` or be mapped to a `JSON.Convertor` in the `JSON` instance or the `AsyncJSON.Factory` instance.
 For example:
 
 [,java,indent=0]
@@ -74,6 +74,10 @@ include::code:example$src/main/java/org/eclipse/jetty/docs/programming/JSONDocs.
 ----
 
 NOTE: Unlike other popular JSON libraries, the Jetty JSON library does not use Java annotations to map Java object and fields to JSON objects and fields.
+
+The conversion of JSON objects into custom objects can be disabled by calling `setConvertCustomObjects(false)` on the `JSON` instance or the `AsyncJSON.Factory` instance.
+In this case, the Java class specified in the `class` or `x-class` field is not loaded, and JSON objects are always parsed into `Map<String, Object>`, where the `class` or `x-class` fields are regular fields.
+This is useful when `class` is a regular field of your JSON objects and you want to save the cost of class loading attempts.
 
 [TIP]
 ====
