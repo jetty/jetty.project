@@ -417,6 +417,13 @@ public class URIUtilTest
         cases.add(Arguments.of(baseUri, "bãm", "file:///path/b%C3%A3m"));
         cases.add(Arguments.of(baseUri, "/bãm", "file:///path/b%C3%A3m"));
 
+        baseUri = URI.create("file:///tmp/www/");
+
+        // a supplementary codepoint (emoji) in the sub-path is encoded as a single UTF-8
+        // sequence, not two surrogate halves (which each previously became %3F)
+        cases.add(Arguments.of(baseUri, "/😀/index.html", "file:///tmp/www/%F0%9F%98%80/index.html"));
+        cases.add(Arguments.of(baseUri, "😀/index.html", "file:///tmp/www/%F0%9F%98%80/index.html"));
+
         baseUri = URI.create("file:///tmp/aaa");
 
         cases.add(Arguments.of(baseUri, null, "file:///tmp/aaa"));
@@ -585,6 +592,11 @@ public class URIUtilTest
             Arguments.of("/%u20AC/index.html", "/%E2%82%AC/index.html"),
             // a percent-u surrogate pair is combined into one codepoint, not encoded half at a time
             Arguments.of("/%uD83D%uDE00/index.html", "/%F0%9F%98%80/index.html"),
+            // an unpaired percent-u surrogate is encoded leniently (decodes to '?')
+            Arguments.of("/%uD83D/x", "/%3F/x"),
+            Arguments.of("/%uDE00/x", "/%3F/x"),
+            // a high surrogate not followed by a low surrogate: each half is decoded on its own
+            Arguments.of("/%uD83D%u0041/x", "/%3F%41/x"),
             // mixed: raw emoji + pre-encoded "/" (kept) + raw BMP €
             Arguments.of("/😀%2f€/foo.txt", "/%F0%9F%98%80%2F%E2%82%AC/foo.txt"),
             // long path with several supplementary codepoints and long safe runs after the
@@ -593,6 +605,10 @@ public class URIUtilTest
                 "/very/long/path/with/many/safe/segments/%F0%9F%98%80/and/a/few/more/%F0%9F%98%83/segments/index.html"),
             // encode naked % to %25
             Arguments.of("/abc%x", "/abc%25x"),
+            // incomplete percent-u encoding, the percent is encoded
+            Arguments.of("/%u12/x", "/%25u12/x"),
+            // trailing incomplete percent encoding
+            Arguments.of("/a%", "/a%25"),
             // encoded characters to leave as-is
             Arguments.of("/foo/%2F", "/foo/%2F"), // the path "/" symbol
             Arguments.of("/foo%5B1%5D", "/foo%5B1%5D"), // the "[" and "]" symbols
@@ -607,29 +623,6 @@ public class URIUtilTest
     public void testEncodePathSafeEncoding(String input, String expected)
     {
         assertThat(URIUtil.encodePathSafeEncoding(input), is(expected));
-    }
-
-    public static Stream<Arguments> encodePathSafeEncodingThrowsSource()
-    {
-        return Stream.of(
-            // a lone high surrogate, percent-u encoded, with no following low surrogate
-            Arguments.of("/%uD83D/x"),
-            // a high surrogate followed by something other than a low surrogate
-            Arguments.of("/%uD83D%u0041/x"),
-            // a lone low surrogate, percent-u encoded, with no preceding high surrogate
-            Arguments.of("/%uDE00/x"),
-            // a raw (literal) lone high surrogate, rejected the same as the percent-u form
-            Arguments.of("/\uD83D/x"),
-            // a raw (literal) lone low surrogate
-            Arguments.of("/\uDE00/x")
-        );
-    }
-
-    @ParameterizedTest(name = "[{index}]")
-    @MethodSource("encodePathSafeEncodingThrowsSource")
-    public void testEncodePathSafeEncodingThrows(String input)
-    {
-        assertThrows(IllegalArgumentException.class, () -> URIUtil.encodePathSafeEncoding(input));
     }
 
     public static Stream<Arguments> compactPathSource()

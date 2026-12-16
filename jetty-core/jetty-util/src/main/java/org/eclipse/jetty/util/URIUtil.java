@@ -1528,8 +1528,6 @@ public final class URIUtil
      *
      * @param path the path to encode
      * @return the returned path with only safe encodings
-     * @throws IllegalArgumentException if the path cannot be decoded, for example a malformed
-     * percent encoding or an unpaired surrogate (raw or percent-u encoded)
      */
     public static String encodePathSafeEncoding(String path)
     {
@@ -1572,29 +1570,24 @@ public final class URIUtil
                             {
                                 // Always decode percent-u encoding to UTF-8
                                 int cp = (0xffff & TypeUtil.parseInt(path, i + 2, 4, 16));
-                                if (Character.isHighSurrogate((char)cp))
+                                // Combine a high surrogate with a following percent-u low surrogate
+                                // so the pair encodes as one UTF-8 sequence rather than two lone
+                                // surrogate halves (each of which would otherwise encode to '?',
+                                // 0x3F). An unpaired surrogate is still encoded leniently.
+                                if (Character.isHighSurrogate((char)cp) &&
+                                    TypeUtil.isHex(path, i + 8, 4) && path.charAt(i + 6) == '%' && path.charAt(i + 7) == 'u')
                                 {
-                                    // A high surrogate must be followed by a low surrogate, also
-                                    // percent-u encoded, so the pair encodes as one UTF-8 sequence
-                                    // rather than two lone surrogates (each of which would encode
-                                    // to '?', 0x3F). A high surrogate on its own is invalid.
-                                    if (TypeUtil.isHex(path, i + 8, 4) && path.charAt(i + 6) == '%' && path.charAt(i + 7) == 'u')
+                                    int lo = (0xffff & TypeUtil.parseInt(path, i + 8, 4, 16));
+                                    if (Character.isLowSurrogate((char)lo))
                                     {
-                                        int lo = (0xffff & TypeUtil.parseInt(path, i + 8, 4, 16));
-                                        if (!Character.isLowSurrogate((char)lo))
-                                            throw new IllegalArgumentException("High surrogate not followed by a low surrogate in percent-u encoding: " + path);
                                         encodeCodepoint(Character.toCodePoint((char)cp, (char)lo), builder);
                                         consumed = 12;
                                     }
                                     else
                                     {
-                                        throw new IllegalArgumentException("Unpaired high surrogate in percent-u encoding: " + path);
+                                        encodeCodepoint(cp, builder);
+                                        consumed = 6;
                                     }
-                                }
-                                else if (Character.isLowSurrogate((char)cp))
-                                {
-                                    // A low surrogate not preceded by a high surrogate is invalid.
-                                    throw new IllegalArgumentException("Unpaired low surrogate in percent-u encoding: " + path);
                                 }
                                 else
                                 {
@@ -1642,12 +1635,6 @@ public final class URIUtil
                 }
                 else if (mustBeEncoded(codepoint))
                 {
-                    // A raw unpaired surrogate (codePointAt returns the surrogate itself) cannot be
-                    // encoded as UTF-8; it would otherwise become '?' (0x3F). Reject it, matching
-                    // the percent-u surrogate policy above. A valid supplementary codepoint is
-                    // >= 0x10000 and so never lands in the surrogate range here.
-                    if (codepoint >= Character.MIN_SURROGATE && codepoint <= Character.MAX_SURROGATE)
-                        throw new IllegalArgumentException("Unpaired surrogate in path: " + path);
                     if (builder == null)
                     {
                         builder = new Utf8StringBuilder(path.length());
