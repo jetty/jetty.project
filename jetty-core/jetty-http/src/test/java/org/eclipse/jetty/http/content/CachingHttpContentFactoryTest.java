@@ -176,6 +176,7 @@ public class CachingHttpContentFactoryTest
         // Evict the content: its buffer is still retained by the pending write, but it can no longer be retained.
         cachingHttpContentFactory.flushCache();
         assertThat(cachingHttpContentFactory.getCachedFiles(), is(0));
+        assertThat(cachingHttpContentFactory.getCachedSize(), is(0L));
 
         // Write the whole content, which must be done by the wrapped content.
         ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -285,6 +286,7 @@ public class CachingHttpContentFactoryTest
 
         cachingHttpContentFactory.flushCache();
         assertThat(cachingHttpContentFactory.getCachedFiles(), is(0));
+        assertThat(cachingHttpContentFactory.getCachedSize(), is(0L));
     }
 
     @Test
@@ -356,5 +358,6 @@ public class CachingHttpContentFactoryTest
 
         cachingHttpContentFactory.flushCache();
         assertThat(cachingHttpContentFactory.getCachedFiles(), is(0));
+        assertThat(cachingHttpContentFactory.getCachedSize(), is(0L));
     }
 }
