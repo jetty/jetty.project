@@ -89,6 +89,7 @@ public class JSON
     private Function<List<?>, Object> _arrayConverter = this::defaultArrayConverter;
     private int _nestingMaxDepth = 256;
     private boolean _convertCustomObjects = true;
+    private boolean _lenient;
 
     /**
      * @return the initial stringBuffer size to use when creating JSON strings
@@ -127,6 +128,36 @@ public class JSON
         if (nestingMaxDepth <= 0)
             throw new IllegalArgumentException("Invalid nestingMaxDepth");
         _nestingMaxDepth = nestingMaxDepth;
+    }
+
+    /**
+     * @return whether parsing is lenient (default {@code false})
+     * @see #setLenient(boolean)
+     */
+    public boolean isLenient()
+    {
+        return _lenient;
+    }
+
+    /**
+     * <p>Sets whether parsing is lenient.</p>
+     * <p>By default, parsing is strict and only accepts JSON as defined by
+     * <a href="https://www.rfc-editor.org/rfc/rfc8259">RFC 8259</a>.
+     * Lenient parsing also accepts the following non-standard JSON:</p>
+     * <ul>
+     * <li>{@code //} and {@code /* *}{@code /} comments before a value</li>
+     * <li>trailing commas in arrays and objects, such as {@code [1,]}</li>
+     * <li>the {@code undefined} literal, parsed as {@code null}</li>
+     * <li>for {@link #fromJSON(CharSequence)} and {@link #fromJSON(Reader)},
+     * content after the JSON value, which is ignored, and an empty or blank
+     * input, parsed as {@code null}</li>
+     * </ul>
+     *
+     * @param lenient whether parsing is lenient
+     */
+    public void setLenient(boolean lenient)
+    {
+        _lenient = lenient;
     }
 
     /**
@@ -839,7 +870,7 @@ public class JSON
      */
     public Object fromJSON(CharSequence string)
     {
-        return parse(new StringSource(string), false);
+        return parseDocument(new StringSource(string));
     }
 
     /**
@@ -850,13 +881,47 @@ public class JSON
      */
     public Object fromJSON(Reader reader)
     {
-        return parse(new ReaderSource(reader), false);
+        return parseDocument(new ReaderSource(reader));
+    }
+
+    private Object parseDocument(Source source)
+    {
+        if (isLenient())
+            return parse(source);
+        // RFC 8259 section 2: a JSON text is exactly one value,
+        // optionally surrounded by whitespace.
+        skipWhitespace(source);
+        if (!source.hasNext())
+            throw new IllegalStateException("no JSON value in " + source);
+        Object result = parse(source);
+        skipWhitespace(source);
+        if (source.hasNext())
+            throw new IllegalStateException("unexpected '" + source.peek() + "' after JSON value in " + source);
+        return result;
+    }
+
+    private static void skipWhitespace(Source source)
+    {
+        while (source.hasNext() && isWhitespace(source.peek()))
+        {
+            source.next();
+        }
+    }
+
+    /**
+     * @param c the character to test
+     * @return whether the character is whitespace as defined by RFC 8259
+     */
+    private static boolean isWhitespace(char c)
+    {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r';
     }
 
     /**
      * <p>Parses the given JSON source into an object.</p>
      * <p>Although the JSON specification does not allow comments (of any kind)
-     * this method strips out initial comments of this form:</p>
+     * this method strips out initial comments of this form,
+     * if {@link #isLenient() lenient}:</p>
      * <pre>
      * // An initial comment line.
      * /&#42; An initial
@@ -947,15 +1012,19 @@ public class JSON
                         complete("false", source);
                         return Boolean.FALSE;
                     case 'u':
+                        if (!isLenient())
+                            return handleUnknown(source, c);
                         complete("undefined", source);
                         return null;
                     case '/':
+                        if (!isLenient())
+                            return handleUnknown(source, c);
                         commentState = 1;
                         break;
                     default:
-                        if (Character.isDigit(c))
+                        if (c >= '0' && c <= '9')
                             return parseNumber(source);
-                        else if (Character.isWhitespace(c))
+                        else if (isWhitespace(c))
                             break;
                         return handleUnknown(source, c);
                 }
@@ -1014,8 +1083,8 @@ public class JSON
             next = source.next();
             if (next == '}')
                 break;
-            else
-                next = seekTo("\"}", source);
+            // After a comma, only lenient parsing allows a closing brace.
+            next = seekTo(isLenient() ? "\"}" : "\"", source);
         }
 
         if (!isConvertCustomObjects())
@@ -1059,6 +1128,9 @@ public class JSON
             switch (c)
             {
                 case ']':
+                    // After a comma, only lenient parsing allows a closing bracket.
+                    if (comma && size > 0 && !isLenient())
+                        throw new IllegalStateException("unexpected ']' after ',' in " + source);
                     source.next();
                     switch (size)
                     {
@@ -1081,12 +1153,14 @@ public class JSON
                     break;
 
                 default:
-                    if (Character.isWhitespace(c))
+                    if (isWhitespace(c))
                     {
                         source.next();
                     }
                     else
                     {
+                        if (!comma)
+                            throw new IllegalStateException("missing ',' before '" + c + "' in " + source);
                         comma = false;
                         if (size++ == 0)
                         {
@@ -1119,7 +1193,6 @@ public class JSON
         if (source.next() != '"')
             throw new IllegalStateException();
 
-        boolean escape = false;
         StringBuilder b = null;
         char[] scratch = source.scratchBuffer();
         if (scratch != null)
@@ -1137,63 +1210,16 @@ public class JSON
                 }
 
                 char c = source.next();
-
-                if (escape)
-                {
-                    escape = false;
-                    switch (c)
-                    {
-                        case '"':
-                            scratch[i++] = '"';
-                            break;
-                        case '\\':
-                            scratch[i++] = '\\';
-                            break;
-                        case '/':
-                            scratch[i++] = '/';
-                            break;
-                        case 'b':
-                            scratch[i++] = '\b';
-                            break;
-                        case 'f':
-                            scratch[i++] = '\f';
-                            break;
-                        case 'n':
-                            scratch[i++] = '\n';
-                            break;
-                        case 'r':
-                            scratch[i++] = '\r';
-                            break;
-                        case 't':
-                            scratch[i++] = '\t';
-                            break;
-                        case 'u':
-                            char uc = (char)((TypeUtil.convertHexDigit((byte)source.next()) << 12) + (TypeUtil.convertHexDigit((byte)source.next()) << 8) +
-                                (TypeUtil.convertHexDigit((byte)source.next()) << 4) + (TypeUtil.convertHexDigit((byte)source.next())));
-                            scratch[i++] = uc;
-                            break;
-                        default:
-                            scratch[i++] = c;
-                    }
-                }
-                else if (c == '\\')
-                {
-                    escape = true;
-                }
-                else if (c == '\"')
+                if (c == '"')
                 {
                     // Return string that fits within scratch buffer
                     return new String(scratch, 0, i);
                 }
-                else
-                {
-                    scratch[i++] = c;
-                }
+                scratch[i++] = c == '\\' ? parseEscape(source) : checkStringChar(c, source);
             }
 
-            // Missing end quote, but return string anyway ?
             if (b == null)
-                return new String(scratch, 0, i);
+                throw new IllegalStateException("unterminated string in " + source);
         }
         else
         {
@@ -1205,58 +1231,51 @@ public class JSON
         while (source.hasNext())
         {
             char c = source.next();
-            if (escape)
-            {
-                escape = false;
-                switch (c)
-                {
-                    case '"':
-                        builder.append('"');
-                        break;
-                    case '\\':
-                        builder.append('\\');
-                        break;
-                    case '/':
-                        builder.append('/');
-                        break;
-                    case 'b':
-                        builder.append('\b');
-                        break;
-                    case 'f':
-                        builder.append('\f');
-                        break;
-                    case 'n':
-                        builder.append('\n');
-                        break;
-                    case 'r':
-                        builder.append('\r');
-                        break;
-                    case 't':
-                        builder.append('\t');
-                        break;
-                    case 'u':
-                        char uc = (char)((TypeUtil.convertHexDigit((byte)source.next()) << 12) + (TypeUtil.convertHexDigit((byte)source.next()) << 8) +
-                            (TypeUtil.convertHexDigit((byte)source.next()) << 4) + (TypeUtil.convertHexDigit((byte)source.next())));
-                        builder.append(uc);
-                        break;
-                    default:
-                        builder.append(c);
-                }
-            }
-            else if (c == '\\')
-            {
-                escape = true;
-            }
-            else if (c == '\"')
-            {
-                break;
-            }
-            else
-            {
-                builder.append(c);
-            }
+            if (c == '"')
+                return builder.toString();
+            builder.append(c == '\\' ? parseEscape(source) : checkStringChar(c, source));
         }
-        return builder.toString();
+        throw new IllegalStateException("unterminated string in " + source);
+    }
+
+    private static char checkStringChar(char c, Source source)
+    {
+        // RFC 8259 section 7: control characters must be escaped.
+        if (c < 0x20)
+            throw new IllegalStateException("unescaped control character " + (int)c + " in " + source);
+        return c;
+    }
+
+    private static char parseEscape(Source source)
+    {
+        if (!source.hasNext())
+            throw new IllegalStateException("unterminated string in " + source);
+        char c = source.next();
+        return switch (c)
+        {
+            case '"', '\\', '/' -> c;
+            case 'b' -> '\b';
+            case 'f' -> '\f';
+            case 'n' -> '\n';
+            case 'r' -> '\r';
+            case 't' -> '\t';
+            case 'u' -> (char)((parseHexDigit(source) << 12) + (parseHexDigit(source) << 8) + (parseHexDigit(source) << 4) + parseHexDigit(source));
+            default -> throw new IllegalStateException("invalid escape '\\" + c + "' in " + source);
+        };
+    }
+
+    private static int parseHexDigit(Source source)
+    {
+        if (!source.hasNext())
+            throw new IllegalStateException("unterminated string in " + source);
+        char c = source.next();
+        if (c >= '0' && c <= '9')
+            return c - '0';
+        if (c >= 'a' && c <= 'f')
+            return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F')
+            return c - 'A' + 10;
+        throw new IllegalStateException("invalid hex digit '" + c + "' in " + source);
     }
 
     protected Number parseNumber(Source source)
@@ -1265,6 +1284,7 @@ public class JSON
         boolean digits = false;
         long number = 0;
         StringBuilder buffer = null;
+        NumberState state = null;
 
         longLoop:
         while (source.hasNext())
@@ -1282,6 +1302,9 @@ public class JSON
                 case '7':
                 case '8':
                 case '9':
+                    // A zero integer part cannot be followed by other digits, for example 01.
+                    if (digits && number == 0)
+                        throw new IllegalStateException("bad number in " + source);
                     int digit = c - '0';
                     // The magnitude is accumulated as an unsigned long,
                     // so that it can reach 2^63 for Long.MIN_VALUE.
@@ -1292,6 +1315,7 @@ public class JSON
                         buffer = newDoubleBuffer(minus, number);
                         buffer.append(c);
                         source.next();
+                        state = NumberState.INTEGER;
                         break longLoop;
                     }
                     number = number * 10 + digit;
@@ -1317,6 +1341,7 @@ public class JSON
                     buffer = newDoubleBuffer(minus, number);
                     buffer.append(c);
                     source.next();
+                    state = c == '.' ? NumberState.FRACTION_START : NumberState.EXPONENT_START;
                     break longLoop;
                 default:
                     break longLoop;
@@ -1331,6 +1356,7 @@ public class JSON
             return minus ? -1 * number : number;
         }
 
+        // RFC 8259 section 6: [ "." 1*DIGIT ] [ ( "e" / "E" ) [ "-" / "+" ] 1*DIGIT ]
         doubleLoop:
         while (source.hasNext())
         {
@@ -1347,24 +1373,50 @@ public class JSON
                 case '7':
                 case '8':
                 case '9':
-                case '-':
+                    state = switch (state)
+                    {
+                        case FRACTION_START -> NumberState.FRACTION;
+                        case EXPONENT_START, EXPONENT_SIGN -> NumberState.EXPONENT;
+                        default -> state;
+                    };
+                    break;
                 case '.':
-                case '+':
+                    if (state != NumberState.INTEGER)
+                        throw new IllegalStateException("bad number in " + source);
+                    state = NumberState.FRACTION_START;
+                    break;
                 case 'e':
                 case 'E':
-                    buffer.append(c);
-                    source.next();
+                    if (state != NumberState.INTEGER && state != NumberState.FRACTION)
+                        throw new IllegalStateException("bad number in " + source);
+                    state = NumberState.EXPONENT_START;
+                    break;
+                case '-':
+                case '+':
+                    if (state != NumberState.EXPONENT_START)
+                        throw new IllegalStateException("bad number in " + source);
+                    state = NumberState.EXPONENT_SIGN;
                     break;
                 default:
                     break doubleLoop;
             }
+            buffer.append(c);
+            source.next();
         }
+        // A fraction or an exponent must have at least one digit, for example not 1. or 1e.
+        if (state != NumberState.INTEGER && state != NumberState.FRACTION && state != NumberState.EXPONENT)
+            throw new IllegalStateException("bad number in " + source);
         // A syntactically valid number may still overflow a double (e.g. "1e999"),
         // but RFC 8259 does not allow non-finite numbers.
         double result = Double.parseDouble(buffer.toString());
         if (!Double.isFinite(result))
             throw new IllegalStateException("number out of range in " + source);
         return result;
+    }
+
+    private enum NumberState
+    {
+        INTEGER, FRACTION_START, FRACTION, EXPONENT_START, EXPONENT_SIGN, EXPONENT
     }
 
     private static StringBuilder newDoubleBuffer(boolean minus, long magnitude)
@@ -1384,7 +1436,7 @@ public class JSON
             if (c == seek)
                 return;
 
-            if (!Character.isWhitespace(c))
+            if (!isWhitespace(c))
                 throw new IllegalStateException("Unexpected '" + c + " while seeking '" + seek + "'");
             source.next();
         }
@@ -1400,7 +1452,7 @@ public class JSON
             if (seek.indexOf(c) >= 0)
                 return c;
 
-            if (!Character.isWhitespace(c))
+            if (!isWhitespace(c))
                 throw new IllegalStateException("Unexpected '" + c + "' while seeking one of '" + seek + "'");
             source.next();
         }
@@ -1891,23 +1943,16 @@ public class JSON
 
     private String parseArray(Object[] o)
     {
-        ArrayList<Object> array = new ArrayList<>();
-        for (Object val : o)
+        StringBuilder builder = new StringBuilder();
+        builder.append('[');
+        for (int i = 0; i < o.length; i++)
         {
-            if (val instanceof Long)
-            {
-                array.add(val);
-            }
-            else if (val instanceof String)
-            {
-                array.add("\"" + val + "\"");
-            }
-            else if (val instanceof Boolean)
-            {
-                array.add(val);
-            }
+            if (i > 0)
+                builder.append(", ");
+            append(builder, o[i]);
         }
-        return array.toString();
+        builder.append(']');
+        return builder.toString();
     }
 
     private void putIndent(StringBuilder sb, String ident, int indentFactor)

@@ -141,6 +141,8 @@ public class JSONTest
     @Test
     public void testParse()
     {
+        // JSON_STRING has comments, trailing commas and undefined.
+        json.setLenient(true);
         @SuppressWarnings("unchecked")
         Map<String, Object> map = (Map<String, Object>)json.fromJSON(JSON_STRING);
         assertEquals((long)100, map.get("onehundred"));
@@ -238,6 +240,8 @@ public class JSONTest
     @Test
     public void testParseReader()
     {
+        // JSON_STRING has comments, trailing commas and undefined.
+        json.setLenient(true);
         @SuppressWarnings("unchecked")
         Map<String, Object> map = (Map<String, Object>)json.fromJSON(JSON_STRING);
 
@@ -265,6 +269,9 @@ public class JSONTest
             } */
             """;
 
+        // Comments and trailing commas are only allowed when lenient.
+        assertThrows(IllegalStateException.class, () -> json.fromJSON(test));
+        json.setLenient(true);
         Object o = json.fromJSON(test);
         assertNull(o);
         o = json.parse(new JSON.StringSource(test), true);
@@ -369,6 +376,54 @@ public class JSONTest
         assertEquals(-1.5e3, json.fromJSON("-1.5e+3"));
         assertEquals(-0.5e-3, json.fromJSON("-0.5E-3"));
         assertArrayEquals(new Object[]{-5L, 1e5, -1e-5}, (Object[])json.fromJSON("[-5,1e+5,-1E-5]"));
+    }
+
+    public static List<Object[]> leniencies()
+    {
+        List<Object[]> result = new ArrayList<>();
+        result.add(new Object[]{"/* comment */ 1", 1L});
+        result.add(new Object[]{"// comment\n1", 1L});
+        result.add(new Object[]{"[/* comment */ 1]", new Object[]{1L}});
+        result.add(new Object[]{"[1,]", new Object[]{1L}});
+        result.add(new Object[]{"{\"a\":1,}", Map.of("a", 1L)});
+        result.add(new Object[]{"undefined", null});
+        result.add(new Object[]{"[undefined]", new Object[]{null}});
+        result.add(new Object[]{"1 x", 1L});
+        result.add(new Object[]{"[1]]", new Object[]{1L}});
+        result.add(new Object[]{"", null});
+        result.add(new Object[]{" \n", null});
+        return result;
+    }
+
+    @ParameterizedTest
+    @MethodSource("leniencies")
+    public void testLeniency(String input, Object expected)
+    {
+        assertFalse(json.isLenient());
+        assertThrows(IllegalStateException.class, () -> json.fromJSON(input));
+        assertThrows(IllegalStateException.class, () -> json.fromJSON(new StringReader(input)));
+
+        json.setLenient(true);
+        Object result = json.fromJSON(input);
+        if (expected instanceof Object[] array)
+            assertArrayEquals(array, (Object[])result);
+        else
+            assertEquals(expected, result);
+        result = json.fromJSON(new StringReader(input));
+        if (expected instanceof Object[] array)
+            assertArrayEquals(array, (Object[])result);
+        else
+            assertEquals(expected, result);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"[1 2]", "{\"a\":1 \"b\":2}", "01", "1.", "[\"a\nb\"]", "[\"\\x\"]", "\"abc", "\f1", "[1\u2028]"})
+    public void testLenientRejectsInvalidJSON(String input)
+    {
+        // Lenient parsing only allows a few documented extensions, not any invalid JSON.
+        json.setLenient(true);
+        assertThrows(IllegalStateException.class, () -> json.fromJSON(input));
+        assertThrows(IllegalStateException.class, () -> json.fromJSON(new StringReader(input)));
     }
 
     @ParameterizedTest
@@ -740,13 +795,15 @@ public class JSONTest
     public void testPrettyOutput()
     {
         JSON j = new JSON();
+        // JSON_STRING has comments, trailing commas and undefined.
+        j.setLenient(true);
         Object jData = j.parse(new JSON.StringSource(JSON_STRING));
         System.out.println(j.toJSON(jData, "\t"));
         try (BufferedReader reader = new BufferedReader(new StringReader(j.toJSON(jData, "  ")));)
         {
             assertEquals("{", reader.readLine());
             assertEquals("  \"small\": -0.2, ", reader.readLine());
-            assertEquals("  \"array\": [\"a\", true, false], ", reader.readLine());
+            assertEquals("  \"array\": [\"a\", -100.0, [], null, true, false], ", reader.readLine());
             assertEquals("  \"name\": \"fred\", ", reader.readLine());
             assertEquals("  \"w0\": woggle0<<woggle1<<null>>-101>>100, ", reader.readLine());
             assertEquals("  \"onehundred\": 100, ", reader.readLine());

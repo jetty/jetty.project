@@ -361,7 +361,7 @@ public class OpenIdProvider extends ContainerLifeCycle
             response.setStatus(HttpStatus.BAD_REQUEST_400);
             String responseContent = "{" +
                 "\"error\": \"invalid_grant\"," +
-                "\"error_description\": \"bad auth code\"," +
+                "\"error_description\": \"bad auth code\"" +
                 "}";
             response.write(true, BufferUtil.toBuffer(responseContent), callback);
             return;
@@ -408,7 +408,7 @@ public class OpenIdProvider extends ContainerLifeCycle
             "\"issuer\": \"" + provider + "\"," +
             "\"authorization_endpoint\": \"" + provider + AUTH_PATH + "\"," +
             "\"token_endpoint\": \"" + provider + TOKEN_PATH + "\"," +
-            "\"end_session_endpoint\": \"" + provider + END_SESSION_PATH + "\"," +
+            "\"end_session_endpoint\": \"" + provider + END_SESSION_PATH + "\"" +
             "}";
 
         response.write(true, BufferUtil.toBuffer(discoveryDocument), callback);

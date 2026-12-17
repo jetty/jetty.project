@@ -451,8 +451,44 @@ public class ErrorHandler implements Request.Handler
         }
 
         writer.append(json.entrySet().stream()
-            .map(e -> HttpField.NAME_VALUE_TOKENIZER.quote(e.getKey()) + ":" + HttpField.NAME_VALUE_TOKENIZER.quote(StringUtil.sanitizeXmlString((e.getValue()))))
+            .map(e -> quoteJson(e.getKey()) + ":" + quoteJson(StringUtil.sanitizeXmlString(e.getValue())))
             .collect(Collectors.joining(",\n", "{\n", "\n}")));
+    }
+
+    /**
+     * <p>Quotes the given string as a JSON string, as defined by RFC 8259.</p>
+     *
+     * @param string the string to quote
+     * @return the quoted JSON string, or the JSON {@code null} literal if the string is {@code null}
+     */
+    private static String quoteJson(String string)
+    {
+        if (string == null)
+            return "null";
+        StringBuilder builder = new StringBuilder(string.length() + 2);
+        builder.append('"');
+        for (int i = 0; i < string.length(); ++i)
+        {
+            char c = string.charAt(i);
+            switch (c)
+            {
+                case '"', '\\' -> builder.append('\\').append(c);
+                case '\b' -> builder.append("\\b");
+                case '\f' -> builder.append("\\f");
+                case '\n' -> builder.append("\\n");
+                case '\r' -> builder.append("\\r");
+                case '\t' -> builder.append("\\t");
+                default ->
+                {
+                    // RFC 8259 section 7: control characters must be escaped.
+                    if (c < 0x20)
+                        builder.append("\\u%04x".formatted((int)c));
+                    else
+                        builder.append(c);
+                }
+            }
+        }
+        return builder.append('"').toString();
     }
 
     protected void writeErrorHtmlStacks(Request request, Writer writer) throws IOException
