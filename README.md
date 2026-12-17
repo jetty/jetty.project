@@ -55,15 +55,13 @@ $ mvn -Pfast clean install # fast build bypasses tests and other checks
 
 For more detailed information on building and contributing to the Jetty project, please see the [Contribution Guide](https://jetty.org/docs/contribution-guide/index.html).
 
-
 # Security
 
 If you believe you found a security issue, please read [the security guide](SECURITY.md) and report it via https://github.com/jetty/jetty.project/security.
 
+# Reporting Issues
+
 If you're about to report an issue in the open (e.g.: by opening a new issue at https://github.com/jetty/jetty.project/issues) please be mindful about the security implications of your issue, especially if AI helped you troubleshoot it. It is good hygiene to ask your AI agent if there are security implications before creating an issue that anyone can see.
-
-[Webtide Harbor](https://webtide.com/harbor/) provides access to early builds containing security fixes 
-
 
 # Documentation
 
@@ -81,3 +79,5 @@ The documentation is divided into three guides, based on use case:
 # Commercial Support
 
 Expert advice and production support of Jetty are provided by [Webtide](https://webtide.com).
+
+Webtide Support: Security gives Webtide customers access to a repository of pre-disclosure builds containing security fixes, available for use and testing before the corresponding vulnerabilities are made public.

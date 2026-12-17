@@ -1,11 +1,13 @@
 # Guidance for AI Agents
 
-This file gives AI coding agents (and the people driving them) the conventions
-for working in the Eclipse Jetty repository. It follows the
-[agents.md](https://agents.md) convention and complements the human-facing
-[README](README.md), [CONTRIBUTING](CONTRIBUTING.md), and
-[SECURITY](SECURITY.md) docs. When this file and those docs disagree, the
-human-facing docs win.
+You are an AI coding agent working in the Eclipse Jetty repository. Follow the
+instructions in this file, and read these docs as well:
+
+- Project overview and build: @README.md
+- Contribution requirements: @CONTRIBUTING.md
+- Security policy: @SECURITY.md
+
+When this file and those docs disagree, those docs win.
 
 ## Security issues come first
 
@@ -27,18 +29,23 @@ moment you notice it.
 A public issue or PR is visible to everyone, including attackers, before a fix
 has shipped. That is exactly what the private advisory process exists to avoid.
 
-**Report it privately instead.** Use GitHub's private "Report a Vulnerability"
-flow:
+**The user reports it privately instead**, through GitHub's private "Report a
+Vulnerability" flow:
 
 - https://github.com/jetty/jetty.project/security/advisories
 
-Read [SECURITY.md](SECURITY.md) first for the full policy, including supported
+Read `@SECURITY.md` first for the full policy, including supported
 versions, how experimental features are treated, and the email fallback
 (security@jetty.org) for reporters without a GitHub account.
 
-If you are an agent acting on a user's behalf, stop and tell the user what you
-found and why it should go through the private advisory process, rather than
-filing anything public yourself. Let the human make the disclosure decision.
+If you are an agent acting on a user's behalf, stop and let the human make the
+disclosure decision. Don't file a report yourself, public or private, and don't
+push a fix to any public branch or PR until the advisory process says so. Tell
+the user what you found and why it should go through the private advisory
+process, but only somewhere only they can read, such as your chat or terminal
+session. If your only way to reach them is public (a PR description, a review
+comment, a CI log), just say you stopped over a possible security concern and
+point to `@SECURITY.md`, without describing the issue.
 
 ### Before filing anything public, check for security implications
 
@@ -46,19 +53,22 @@ Even when a bug does not look security-related, ask yourself (and tell the user)
 whether it has security implications before anything goes into a public issue or
 PR. Crashes, parsing differences, resource exhaustion, authentication or
 authorization behavior, path handling, and anything touching untrusted input
-deserve that second look. When in doubt, route it through the private advisory
-process rather than the public tracker. It is far cheaper to privately
-re-confirm that something is harmless than to publicly disclose something that
-was not.
+deserve that second look. When in doubt, tell the user it should go through the
+private advisory process rather than the public tracker. It is far cheaper to
+privately re-confirm that something is harmless than to publicly disclose
+something that was not.
 
 ### No AI slop
 
-Per [SECURITY.md](SECURITY.md), AI-generated security reports must be
-human-verified and should include a real, working proof-of-concept against
-actual Jetty code. Do not submit speculative, unverified, or fabricated
-findings. Unverified "AI slop" reports waste maintainer time and can get the
-reporter banned from the project. If you cannot verify a finding with a concrete
-reproduction, say so plainly and leave the judgment to a human.
+Per `@SECURITY.md`, AI-generated security reports must be human-verified and,
+where possible, include a real proof-of-concept against actual Jetty code. Do
+not submit speculative, unverified, or fabricated findings. Unverified "AI slop"
+reports waste maintainer time and can get the reporter banned from the project.
+If you cannot verify a finding with a concrete reproduction, say so plainly and
+leave the judgment to a human.
+
+Only reproduce against a local build or a server the user owns, never against
+someone else's system or a public host that happens to run Jetty.
 
 ## General working conventions
 
@@ -69,5 +79,5 @@ reproduction, say so plainly and leave the judgment to a human.
 - Run the build and tests before claiming a change is done, and report honestly
   if they fail.
 - Do not commit or push unless the user explicitly asks.
-- Follow the [Eclipse Contributor Agreement](CONTRIBUTING.md) requirement for
-  any contribution.
+- Follow the `@CONTRIBUTING.md` requirements, including the Eclipse Contributor
+  Agreement, for any contribution.
