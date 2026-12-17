@@ -135,7 +135,7 @@
                   <target>
                     <!-- jspc writes the tld and tag file times into the generated servlets,
                          so compile from a copy with fixed times rather than the checkout -->
-                    <copy todir="${project.build.directory}/webapp" overwrite="true">
+                    <copy overwrite="true" todir="${project.build.directory}/webapp">
                       <fileset dir="${project.basedir}/src/main/webapp"/>
                     </copy>
                     <touch datetime="${project.build.outputTimestamp}" pattern="yyyy-MM-dd'T'HH:mm:ssXXX">
