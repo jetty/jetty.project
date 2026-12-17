@@ -88,6 +88,20 @@ pipeline {
             }
           }
         }
+
+        stage("Reproducible Build") {
+          agent { node { label 'linux-light' } }
+          steps {
+            timeout( time: 180, unit: 'MINUTES' ) {
+              checkout scm
+              // build twice from scratch and compare, a build cache hit would give back jars from another commit
+              mavenBuild( "jdk21", "clean install -Pfast -Dmaven.build.cache.enabled=false -T3", "maven3")
+              // compare with what the first build installed, the default "central" id is hidden by the nexus mirror
+              // no -T here: compare only works in the last module and expects every other module to be packaged by then
+              mavenBuild( "jdk21", "clean verify artifact:compare -Pfast -Dmaven.build.cache.enabled=false -Dreference.repo=file://${env.WORKSPACE}/.repository", "maven3")
+            }
+          }
+        }
       }
     }
   }
