@@ -417,6 +417,13 @@ public class URIUtilTest
         cases.add(Arguments.of(baseUri, "bãm", "file:///path/b%C3%A3m"));
         cases.add(Arguments.of(baseUri, "/bãm", "file:///path/b%C3%A3m"));
 
+        baseUri = URI.create("file:///tmp/www/");
+
+        // a supplementary codepoint (emoji) in the sub-path is encoded as a single UTF-8
+        // sequence, not two surrogate halves (which each previously became %3F)
+        cases.add(Arguments.of(baseUri, "/😀/index.html", "file:///tmp/www/%F0%9F%98%80/index.html"));
+        cases.add(Arguments.of(baseUri, "😀/index.html", "file:///tmp/www/%F0%9F%98%80/index.html"));
+
         baseUri = URI.create("file:///tmp/aaa");
 
         cases.add(Arguments.of(baseUri, null, "file:///tmp/aaa"));
@@ -576,8 +583,32 @@ public class URIUtilTest
             // encode utf-8 unicode
             Arguments.of("/bãm/", "/b%C3%A3m/"),
             Arguments.of("/bä€ãm/", "/b%C3%A4%E2%82%AC%C3%A3m/"),
+            // Note: BMP is "Basic Multilingual Plane"
+            // encode a supplementary (non-BMP) codepoint as one UTF-8 sequence, not two surrogate halves
+            Arguments.of("/😀/index.html", "/%F0%9F%98%80/index.html"),
+            // an already percent-encoded supplementary codepoint is left as-is
+            Arguments.of("/%F0%9F%98%80/index.html", "/%F0%9F%98%80/index.html"),
+            // a percent-u BMP codepoint decodes to its UTF-8 sequence
+            Arguments.of("/%u20AC/index.html", "/%E2%82%AC/index.html"),
+            // a percent-u surrogate pair is combined into one codepoint, not encoded half at a time
+            Arguments.of("/%uD83D%uDE00/index.html", "/%F0%9F%98%80/index.html"),
+            // an unpaired percent-u surrogate is encoded leniently (decodes to '?')
+            Arguments.of("/%uD83D/x", "/%3F/x"),
+            Arguments.of("/%uDE00/x", "/%3F/x"),
+            // a high surrogate not followed by a low surrogate: each half is decoded on its own
+            Arguments.of("/%uD83D%u0041/x", "/%3F%41/x"),
+            // mixed: raw emoji + pre-encoded "/" (kept) + raw BMP €
+            Arguments.of("/😀%2f€/foo.txt", "/%F0%9F%98%80%2F%E2%82%AC/foo.txt"),
+            // long path with several supplementary codepoints and long safe runs after the
+            // builder is allocated (guards the safe-char append path from truncating a codepoint)
+            Arguments.of("/very/long/path/with/many/safe/segments/😀/and/a/few/more/😃/segments/index.html",
+                "/very/long/path/with/many/safe/segments/%F0%9F%98%80/and/a/few/more/%F0%9F%98%83/segments/index.html"),
             // encode naked % to %25
             Arguments.of("/abc%x", "/abc%25x"),
+            // incomplete percent-u encoding, the percent is encoded
+            Arguments.of("/%u12/x", "/%25u12/x"),
+            // trailing incomplete percent encoding
+            Arguments.of("/a%", "/a%25"),
             // encoded characters to leave as-is
             Arguments.of("/foo/%2F", "/foo/%2F"), // the path "/" symbol
             Arguments.of("/foo%5B1%5D", "/foo%5B1%5D"), // the "[" and "]" symbols
