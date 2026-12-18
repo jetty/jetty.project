@@ -96,4 +96,43 @@ public class CachingHttpContentFactoryTest
         // Even if the content cannot be retained, whatever we got from cachingHttpContentFactory must be released.
         content.release();
     }
+
+    @Test
+    public void testCannotRetainEvictedContentReplacedInCache() throws Exception
+    {
+        Path file = Files.writeString(workDir.getEmptyPathDir().resolve("file.txt"), "0123456789abcdefghijABCDEFGHIJ");
+        ResourceHttpContentFactory resourceHttpContentFactory = new ResourceHttpContentFactory(ResourceFactory.root().newResource(file.getParent()), MimeTypes.DEFAULTS);
+        CachingHttpContentFactory cachingHttpContentFactory = new CachingHttpContentFactory(resourceHttpContentFactory, sizedPool);
+
+        CachingHttpContentFactory.CachingHttpContent evicted = (CachingHttpContentFactory.CachingHttpContent)cachingHttpContentFactory.getContent("file.txt");
+
+        // Empty the cache so 'evicted' only has the reference obtained from getContent().
+        cachingHttpContentFactory.flushCache();
+
+        // Cache a new content for the same key.
+        CachingHttpContentFactory.CachingHttpContent replacement = (CachingHttpContentFactory.CachingHttpContent)cachingHttpContentFactory.getContent("file.txt");
+        assertThat(replacement == evicted, is(false));
+        assertThat(cachingHttpContentFactory.getCachedFiles(), is(1));
+
+        // The evicted content is not in the cache anymore, it cannot be retained while still referenced.
+        assertFalse(evicted.retain());
+
+        // Release the last reference to the evicted content, which releases its buffer.
+        evicted.release();
+
+        // The evicted content cannot be retained once released, even if another content is cached with the same key.
+        assertFalse(evicted.retain());
+
+        // The replacement content is still cached and usable.
+        assertTrue(replacement.retain());
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        BufferUtil.writeTo(replacement.getByteBuffer(), baos);
+        assertThat(baos.toString(StandardCharsets.UTF_8), is("0123456789abcdefghijABCDEFGHIJ"));
+        replacement.release();
+        replacement.release();
+
+        cachingHttpContentFactory.flushCache();
+        assertThat(cachingHttpContentFactory.getCachedFiles(), is(0));
+        assertThat(cachingHttpContentFactory.getCachedSize(), is(0L));
+    }
 }
