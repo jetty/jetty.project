@@ -100,6 +100,20 @@ pipeline {
             }
           }
         }
+
+        stage("Reproducible Build") {
+          agent { node { label 'linux-light' } }
+          steps {
+            timeout( time: 180, unit: 'MINUTES' ) {
+              checkout scm
+              // build twice from scratch and compare, a build cache hit would give back jars from another commit
+              mavenBuild( "jdk21", "clean install -Pfast -Dmaven.build.cache.enabled=false -T3", "maven3")
+              // compare with what the first build installed, the default "central" id is hidden by the nexus mirror
+              // no -T here: compare only works in the last module and expects every other module to be packaged by then
+              mavenBuild( "jdk21", "clean verify artifact:compare -Pfast -Dmaven.build.cache.enabled=false -Dreference.repo=file://${env.WORKSPACE}/.repository", "maven3")
+            }
+          }
+        }
       }
     }
   }
@@ -178,7 +192,8 @@ def mavenBuild(jdk, cmdline, mvnName) {
           def gcloudImage = " -Dgcloud.docker.image.name=nexus-ci-read.nexus.svc.cluster.local:8082/google.com/cloudsdktool/cloud-sdk "
           // fork PRs run this Jenkinsfile from the base branch, so the file may already be gone
           sh "mvn $extraArgs $dashProfile $gcloudImage -s $GLOBAL_MVN_SETTINGS -Dsettings.path=$GLOBAL_MVN_SETTINGS -DsettingsPath=$GLOBAL_MVN_SETTINGS -Dmaven.repo.uri=http://nexus-ci-read.nexus.svc.cluster.local:8081/repository/maven-public/ -ntp -Dmaven.repo.local=.repository -Pci -V -B -e -U $cmdline"
-          if(saveHome()) {
+          // the reproducible build stage would overwrite the jdk25 jetty-home archive
+          if(saveHome() && env.STAGE_NAME != "Reproducible Build") {
             archiveArtifacts artifacts: ".repository/org/eclipse/jetty/jetty-home/**/jetty-home-*", allowEmptyArchive: true, onlyIfSuccessful: false
           }
         }

@@ -15,6 +15,8 @@ package org.eclipse.jetty.util;
 
 import java.io.InputStream;
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.Properties;
 
 import org.slf4j.Logger;
@@ -30,7 +32,7 @@ public class Jetty
     public static final String GIT_HASH;
 
     /**
-     * a formatted build timestamp with pattern yyyy-MM-dd'T'HH:mm:ssXXX
+     * The git commit time of this build, as yyyy-MM-dd'T'HH:mm:ssXXX, or "unknown".
      */
     public static final String BUILD_TIMESTAMP;
     private static final Properties __buildProperties = new Properties();
@@ -82,11 +84,10 @@ public class Jetty
     {
         try
         {
-            long epochMillis = (StringUtil.isBlank(timestamp) || timestamp.startsWith("$"))
-                ? System.currentTimeMillis() : Long.parseLong(timestamp);
-            return Instant.ofEpochMilli(epochMillis).toString();
+            // the build writes the git commit time here, e.g. 2026-12-01T10:15:30Z
+            return Instant.parse(timestamp).truncatedTo(ChronoUnit.SECONDS).toString();
         }
-        catch (NumberFormatException e)
+        catch (DateTimeParseException e)
         {
             if (LOG.isTraceEnabled())
                 LOG.trace("IGNORED", e);

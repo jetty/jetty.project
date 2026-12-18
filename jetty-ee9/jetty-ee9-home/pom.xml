@@ -219,7 +219,8 @@
             <phase>package</phase>
             <configuration>
               <target>
-                <zip destfile="${project.build.directory}/${project.artifactId}-${project.version}-sbom.zip" whenempty="skip">
+                <!-- fixed entry times so the sbom zip is the same on every build -->
+                <zip destfile="${project.build.directory}/${project.artifactId}-${project.version}-sbom.zip" modificationtime="${project.build.outputTimestamp}" whenempty="skip">
                   <fileset dir="${project.build.directory}">
                     <include name="*cyclonedx.*"/>
                   </fileset>
