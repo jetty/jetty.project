@@ -406,11 +406,19 @@ public class CachingHttpContentFactory implements HttpContent.Factory
         public boolean retain()
         {
             // Retain only if the content is still in the cache.
-            return _cache.computeIfPresent(_cacheKey, (s, cachingHttpContent) ->
+            boolean[] retained = new boolean[1];
+            _cache.computeIfPresent(_cacheKey, (s, cachingHttpContent) ->
             {
-                _referenceCount.retain();
+                // Another content may have replaced this one in the cache, in which
+                // case this content may have been released and must not be retained.
+                if (cachingHttpContent == this)
+                {
+                    _referenceCount.retain();
+                    retained[0] = true;
+                }
                 return cachingHttpContent;
-            }) != null;
+            });
+            return retained[0];
         }
 
         @Override
