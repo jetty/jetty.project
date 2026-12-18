@@ -32,7 +32,7 @@ public class Jetty
     public static final String GIT_HASH;
 
     /**
-     * a formatted build timestamp with pattern yyyy-MM-dd'T'HH:mm:ssXXX
+     * The git commit time of this build, as yyyy-MM-dd'T'HH:mm:ssXXX, or "unknown".
      */
     public static final String BUILD_TIMESTAMP;
     private static final Properties __buildProperties = new Properties();
@@ -85,9 +85,7 @@ public class Jetty
         try
         {
             // the build writes the git commit time here, e.g. 2026-12-01T10:15:30Z
-            Instant instant = (StringUtil.isBlank(timestamp) || timestamp.startsWith("$"))
-                ? Instant.now() : Instant.parse(timestamp);
-            return instant.truncatedTo(ChronoUnit.SECONDS).toString();
+            return Instant.parse(timestamp).truncatedTo(ChronoUnit.SECONDS).toString();
         }
         catch (DateTimeParseException e)
         {

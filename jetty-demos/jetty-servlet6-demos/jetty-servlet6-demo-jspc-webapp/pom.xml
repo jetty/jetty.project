@@ -116,10 +116,12 @@
                 <configuration>
                   <target>
                     <!-- jspc writes the tld and tag file times into the generated servlets,
-                         so compile from a copy with fixed times rather than the checkout -->
-                    <copy overwrite="true" todir="${project.build.directory}/webapp">
+                         so compile from a copy with fixed times rather than the checkout.
+                         jasper only recompiles a page when its time changes, so clear its old output first -->
+                    <delete dir="${project.build.outputDirectory}/org/apache/jsp"/>
+                    <sync overwrite="true" todir="${project.build.directory}/webapp">
                       <fileset dir="${project.basedir}/src/main/webapp"/>
-                    </copy>
+                    </sync>
                     <touch datetime="${project.build.outputTimestamp}" pattern="yyyy-MM-dd'T'HH:mm:ssXXX">
                       <fileset dir="${project.build.directory}/webapp"/>
                     </touch>

@@ -106,7 +106,9 @@
                 <configuration>
                   <target>
                     <!-- jspc writes the tld and tag file times into the generated servlets,
-                         and the copied webapp gets new times on every build -->
+                         and the copied webapp gets new times on every build.
+                         jasper only recompiles a page when its time changes, so clear its old output first -->
+                    <delete dir="${project.build.outputDirectory}/org/apache/jsp"/>
                     <touch datetime="${project.build.outputTimestamp}" pattern="yyyy-MM-dd'T'HH:mm:ssXXX">
                       <fileset dir="${project.build.directory}/webapp"/>
                     </touch>
