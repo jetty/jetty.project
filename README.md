@@ -78,6 +78,4 @@ The documentation is divided into three guides, based on use case:
 
 # Commercial Support
 
-Expert advice and production support of Jetty are provided by [Webtide](https://webtide.com).
-
-Webtide Support: Security gives Webtide customers access to a repository of pre-disclosure builds containing security fixes, available for use and testing before the corresponding vulnerabilities are made public.
+Support of Jetty is provided by [Webtide](https://webtide.com/) for security, performance and migration.
