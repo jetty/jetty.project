@@ -572,9 +572,6 @@ public class AsyncJSON
             switch (peek)
             {
                 case '[':
-                    buffer.get();
-                    enterNesting(buffer);
-                    stack.push(State.ARRAY, newArray(stack));
                     if (parseArray(buffer))
                         return true;
                     break;
@@ -860,10 +857,6 @@ public class AsyncJSON
                 }
                 default:
                 {
-                    // RFC 8259 section 7: control characters must be escaped.
-                    // Bytes of multi-byte UTF-8 sequences are negative.
-                    if (currentByte >= 0 && currentByte < 0x20)
-                        throw newInvalidJSON(buffer, "invalid control character in string");
                     stringBuilder.append(currentByte);
                     break;
                 }
@@ -962,13 +955,17 @@ public class AsyncJSON
             byte peek = buffer.get(buffer.position());
             switch (peek)
             {
-                // The opening bracket is handled by parseAny(), so that
-                // a nested array is parsed as an element of this array.
+                // Explicit delimiters, handle push and pop in this method.
+                case '[':
+                {
+                    buffer.get();
+                    enterNesting(buffer);
+                    stack.push(State.ARRAY, newArray(stack));
+                    break;
+                }
                 case ']':
                 {
                     buffer.get();
-                    if (stack.peek().expect == Expect.ELEMENT)
-                        throw newInvalidJSON(buffer, "unexpected ']' after ','");
                     @SuppressWarnings("unchecked")
                     List<Object> array = (List<Object>)stack.peek().value;
                     stack.pop();
@@ -979,10 +976,6 @@ public class AsyncJSON
                 case ',':
                 {
                     buffer.get();
-                    Frame frame = stack.peek();
-                    if (frame.expect != Expect.COMMA)
-                        throw newInvalidJSON(buffer, "unexpected ','");
-                    frame.expect = Expect.ELEMENT;
                     break;
                 }
                 default:
@@ -994,11 +987,6 @@ public class AsyncJSON
                     }
                     else
                     {
-                        if (stack.peek().expect == Expect.COMMA)
-                        {
-                            buffer.get();
-                            throw newInvalidJSON(buffer, "expected ',' or ']'");
-                        }
                         if (parseAny(buffer))
                         {
                             break;
@@ -1031,8 +1019,6 @@ public class AsyncJSON
                 }
                 case '}':
                 {
-                    if (stack.peek().expect == Expect.ELEMENT)
-                        throw newInvalidJSON(buffer, "unexpected '}' after ','");
                     @SuppressWarnings("unchecked")
                     Map<String, Object> object = (Map<String, Object>)stack.peek().value;
                     stack.pop();
@@ -1042,10 +1028,6 @@ public class AsyncJSON
                 }
                 case ',':
                 {
-                    Frame frame = stack.peek();
-                    if (frame.expect != Expect.COMMA)
-                        throw newInvalidJSON(buffer, "unexpected ','");
-                    frame.expect = Expect.ELEMENT;
                     break;
                 }
                 default:
@@ -1056,8 +1038,6 @@ public class AsyncJSON
                     }
                     else
                     {
-                        if (stack.peek().expect == Expect.COMMA)
-                            throw newInvalidJSON(buffer, "expected ',' or '}'");
                         buffer.position(buffer.position() - 1);
                         if (parseObjectField(buffer))
                             break;
@@ -1192,11 +1172,9 @@ public class AsyncJSON
         stack.pop();
         // We are done with the field.
         stack.pop();
-        Frame object = stack.peek();
         @SuppressWarnings("unchecked")
-        Map<String, Object> map = (Map<String, Object>)object.value;
+        Map<String, Object> map = (Map<String, Object>)stack.peek().value;
         map.put(name, value);
-        object.expect = Expect.COMMA;
 
         return true;
     }
@@ -1424,8 +1402,6 @@ public class AsyncJSON
         private String name;
         private State state;
         private Object value;
-        // For arrays and objects, what is expected next.
-        private Expect expect;
 
         private void value(Object value)
         {
@@ -1444,7 +1420,6 @@ public class AsyncJSON
                     @SuppressWarnings("unchecked")
                     List<Object> array = (List<Object>)this.value;
                     array.add(value);
-                    expect = Expect.COMMA;
                     break;
                 }
                 default:
@@ -1453,25 +1428,6 @@ public class AsyncJSON
                 }
             }
         }
-    }
-
-    /**
-     * <p>What is expected next in an array or object.</p>
-     */
-    private enum Expect
-    {
-        /**
-         * After the opening bracket: an element, or the closing bracket.
-         */
-        FIRST,
-        /**
-         * After a comma: an element, but not the closing bracket.
-         */
-        ELEMENT,
-        /**
-         * After an element: a comma, or the closing bracket.
-         */
-        COMMA
     }
 
     private static class NumberBuilder
@@ -1674,7 +1630,6 @@ public class AsyncJSON
             frame.name = name;
             frame.state = state;
             frame.value = value;
-            frame.expect = Expect.FIRST;
         }
 
         private void pop()
@@ -1686,7 +1641,6 @@ public class AsyncJSON
             frame.name = null;
             frame.value = null;
             frame.state = null;
-            frame.expect = null;
         }
     }
 }
