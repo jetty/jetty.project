@@ -15,20 +15,25 @@ package org.eclipse.jetty.compression;
 
 import java.nio.ByteBuffer;
 import java.nio.channels.WritePendingException;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.jetty.io.Content;
 import org.eclipse.jetty.util.BufferUtil;
 import org.eclipse.jetty.util.Callback;
+import org.eclipse.jetty.util.ExceptionUtil;
 import org.eclipse.jetty.util.IteratingCallback;
+import org.eclipse.jetty.util.thread.AutoLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public abstract class EncoderSink implements Content.Sink
 {
+    private final AutoLock lock = new AutoLock();
     private final Content.Sink sink;
-    private final EncodeBufferCallback encodeBufferCallback = new EncodeBufferCallback();
+    // A write is in progress, from its acceptance by write() until its callback is about to be completed.
+    private boolean writing;
+    private boolean released;
+    private Throwable failure;
 
     protected EncoderSink(Content.Sink sink)
     {
@@ -38,10 +43,30 @@ public abstract class EncoderSink implements Content.Sink
     @Override
     public void write(boolean last, ByteBuffer content, Callback callback)
     {
-        if (content != null || last)
-            encodeBufferCallback.write(last, content, callback);
-        else
+        if (content == null && !last)
+        {
             callback.succeeded();
+            return;
+        }
+
+        Throwable writeFailure;
+        try (AutoLock ignored = lock.lock())
+        {
+            if (failure != null)
+                writeFailure = failure;
+            else if (released)
+                writeFailure = new IllegalStateException("Already released");
+            else if (writing)
+                writeFailure = new WritePendingException();
+            else
+                writeFailure = null;
+            writing = writeFailure == null;
+        }
+
+        if (writeFailure == null)
+            new EncodeBufferCallback(last, content, callback).iterate();
+        else
+            callback.failed(writeFailure);
     }
 
     /**
@@ -55,7 +80,58 @@ public abstract class EncoderSink implements Content.Sink
      */
     public void fail(Throwable failure)
     {
-        encodeBufferCallback.fail(failure);
+        boolean release;
+        try (AutoLock ignored = lock.lock())
+        {
+            if (this.failure == null)
+                this.failure = failure;
+            // A write in progress releases when it completes.
+            release = !writing && !released;
+            if (release)
+                released = true;
+        }
+        if (release)
+            release();
+    }
+
+    private Throwable getFailure()
+    {
+        try (AutoLock ignored = lock.lock())
+        {
+            return failure;
+        }
+    }
+
+    /**
+     * <p>Ends the write in progress, and releases this sink if this write was the last one,
+     * if it failed, or if this sink was {@link #fail(Throwable) failed} during the write.</p>
+     *
+     * @param last whether the write was the last one
+     * @param cause the write failure, or {@code null} if the write succeeded
+     * @return the failure to notify the write callback with, or {@code null} if the write succeeded
+     */
+    private Throwable writeCompleted(boolean last, Throwable cause)
+    {
+        boolean release;
+        try (AutoLock ignored = lock.lock())
+        {
+            writing = false;
+            if (cause != null)
+            {
+                // Report the first failure, so that all writes fail with the same cause.
+                if (failure == null)
+                    failure = cause;
+                else
+                    ExceptionUtil.addSuppressedIfNotAssociated(failure, cause);
+                cause = failure;
+            }
+            release = !released && (last || failure != null);
+            if (release)
+                released = true;
+        }
+        if (release)
+            release();
+        return cause;
     }
 
     /**
@@ -68,8 +144,8 @@ public abstract class EncoderSink implements Content.Sink
 
     /**
      * <p>Release all resources held by this instance.</p>
-     * <p>This method is called either after the last write succeeded, after any write failed,
-     * or when this sink is {@link #fail(Throwable) failed}.
+     * <p>This method is called once, either after the last write succeeded, after any write failed,
+     * or when this sink is {@link #fail(Throwable) failed}, but never while a write is in progress.
      * Any further {@link #write(boolean, ByteBuffer, Callback) write attempt} fails without calling
      * {@link #encode(boolean, ByteBuffer)} once this method has been called.</p>
      * <p>Implementation must be idempotent.</p>
@@ -96,75 +172,31 @@ public abstract class EncoderSink implements Content.Sink
 
         private static final Logger LOG = LoggerFactory.getLogger(EncodeBufferCallback.class);
         private final AtomicReference<State> state = new AtomicReference<>(State.INITIAL);
-        private final AtomicBoolean released = new AtomicBoolean();
-        private final AtomicReference<Callback> currentWriteCallbackRef = new AtomicReference<>(Callback.NOOP);
-        private final AtomicReference<Throwable> failure = new AtomicReference<>();
-        private ByteBuffer content;
-        private boolean last;
+        private final ByteBuffer content;
+        private final boolean last;
+        private final Callback callback;
 
-        private EncodeBufferCallback()
+        private EncodeBufferCallback(boolean last, ByteBuffer content, Callback callback)
         {
-            super(true);
-        }
-
-        private void write(boolean last, ByteBuffer content, Callback callback)
-        {
-            if (!reset())
-            {
-                callback.failed(isClosed() ? getFailure() : new WritePendingException());
-                return;
-            }
             this.content = content == null ? BufferUtil.EMPTY_BUFFER : content;
             this.last = last;
-            this.currentWriteCallbackRef.set(callback);
-            // A concurrent fail() records its cause before aborting, and its abort() may have landed
-            // just before or just after the reset() above. Either way this write must not encode():
-            // fail its callback, unless onCompleteFailure() already took it and failed it.
-            if (failure.get() != null)
-            {
-                currentWriteCallbackRef.getAndSet(Callback.NOOP).failed(getFailure());
-                return;
-            }
-            iterate();
-        }
-
-        private void fail(Throwable cause)
-        {
-            // Record the cause first, so that a write racing with this method does not encode().
-            failure.compareAndSet(null, cause);
-            // The release is left to onCompleteSuccess() and onCompleteFailure(),
-            // so that it never happens while a write is in progress.
-            while (true)
-            {
-                // A write is in progress, or the callback is IDLE: onCompleteFailure()
-                // releases once the write is complete, or immediately if IDLE.
-                if (abort(cause))
-                    return;
-                // Already aborted or closed: onCompleteFailure() has released, or will release.
-                if (isAborted() || isClosed())
-                    return;
-                // COMPLETE between writes (the callback is created with needReset=true, so it is
-                // also COMPLETE before the first write): make it IDLE so that the next abort()
-                // completes it. If a write was started concurrently, the next abort() aborts it.
-                reset();
-            }
-        }
-
-        private Throwable getFailure()
-        {
-            Throwable cause = failure.get();
-            return cause == null ? new IllegalStateException("Already released") : cause;
+            this.callback = callback;
         }
 
         @Override
         public InvocationType getInvocationType()
         {
-            return currentWriteCallbackRef.get().getInvocationType();
+            return callback.getInvocationType();
         }
 
         @Override
-        protected Action process()
+        protected Action process() throws Throwable
         {
+            // Stop encoding if this sink was failed during the write.
+            Throwable failure = getFailure();
+            if (failure != null)
+                throw failure;
+
             if (state.get() == State.FINISHED)
                 return Action.SUCCEEDED;
 
@@ -179,7 +211,7 @@ public abstract class EncoderSink implements Content.Sink
                 return Action.SCHEDULED;
             }
 
-            boolean hasRemaining = content != null && content.hasRemaining();
+            boolean hasRemaining = content.hasRemaining();
             if (LOG.isDebugEnabled())
                 LOG.debug("process() - hasRemaining={}", hasRemaining);
             return hasRemaining ? Action.SCHEDULED : Action.SUCCEEDED;
@@ -203,34 +235,18 @@ public abstract class EncoderSink implements Content.Sink
             state.set(State.FINISHED);
         }
 
-        private void closeAndRelease()
-        {
-            // Closing forbids any further reset(), so no write
-            // can encode() or release() once released.
-            close();
-            if (released.compareAndSet(false, true))
-                release();
-        }
-
         @Override
         protected void onCompleteSuccess()
         {
-            Callback callback = this.currentWriteCallbackRef.getAndSet(Callback.NOOP);
-            if (last)
-                closeAndRelease();
+            // The write succeeded, even if this sink was failed concurrently after the last process().
+            writeCompleted(last, null);
             callback.succeeded();
         }
 
         @Override
         protected void onCompleteFailure(Throwable cause)
         {
-            failure.compareAndSet(null, cause);
-            // No last write may follow a failed write (e.g. when the client closed the connection),
-            // so release now, once the scheduled write has completed and before notifying the
-            // callback so that no further write can race with the release.
-            Callback callback = this.currentWriteCallbackRef.getAndSet(Callback.NOOP);
-            closeAndRelease();
-            callback.failed(cause);
+            callback.failed(writeCompleted(last, cause));
         }
 
         @Override

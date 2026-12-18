@@ -309,7 +309,7 @@ public class EncoderSinkTest
                 ByteBuffer output = content.slice();
                 content.position(content.limit());
                 // Give a concurrent release() a chance to run during encode().
-                Thread.yield();
+                Thread.onSpinWait();
                 return new WriteRecord(last, output, Callback.NOOP);
             }
             finally
