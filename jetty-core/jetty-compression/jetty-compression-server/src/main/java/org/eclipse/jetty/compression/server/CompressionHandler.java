@@ -333,15 +333,34 @@ public class CompressionHandler extends Handler.Wrapper
         if (config.isCompressMethodSupported(request.getMethod()))
             response.getHeaders().ensureField(varyAcceptEncoding);
 
-        // Wrap the response if we can compress.
+        // Wrap the response and the callback if we can compress.
+        CompressionResponse compressionResponse = null;
         if (compressEncoding != null)
+        {
             response = newCompressionResponse(request, response, compressEncoding, config, originalEtag);
+            if (response instanceof CompressionResponse cr)
+            {
+                compressionResponse = cr;
+                callback = compressionResponse.newCallback(callback);
+            }
+        }
 
         if (LOG.isDebugEnabled())
             LOG.debug("handle {} {} {}", request, response, this);
 
-        if (next.handle(request, response, callback))
-            return true;
+        try
+        {
+            if (next.handle(request, response, callback))
+                return true;
+        }
+        catch (Throwable x)
+        {
+            // The caller fails its own callback, not the wrapped one,
+            // so the compressed content must be failed here.
+            if (compressionResponse != null)
+                compressionResponse.fail(x);
+            throw x;
+        }
 
         if (decompressEncoding != null)
             Request.as(request, DecompressionRequest.class).destroy();
