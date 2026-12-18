@@ -18,6 +18,8 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.lang.reflect.Array;
 import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -26,6 +28,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.TimeZone;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.DoubleAdder;
 import java.util.function.Supplier;
 
 import org.eclipse.jetty.util.DateCache;
@@ -33,6 +36,7 @@ import org.eclipse.jetty.util.ajax.JSON.Output;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -66,7 +70,6 @@ public class JSONTest
         "map" : {"a":-1.0e2}  ,
         "array" : ["a",-1.0e2,[],null,true,false]  ,
         "w0":{"class":"org.eclipse.jetty.util.ajax.JSONTest$Woggle","name":"woggle0","nested":{"class":"org.eclipse.jetty.util.ajax.JSONTest$Woggle","name":"woggle1","nested":null,"number":-101},"number":100},
-        "NaN": NaN,
         "undefined": undefined,
         }
         """;
@@ -147,8 +150,6 @@ public class JSONTest
         assertInstanceOf(Woggle.class, map.get("w0"));
         assertInstanceOf(Woggle.class, ((Woggle)map.get("w0")).nested);
         assertEquals(-101, ((Woggle)map.get("w0")).nested.number);
-        assertTrue(map.containsKey("NaN"));
-        assertNull(map.get("NaN"));
         assertTrue(map.containsKey("undefined"));
         assertNull(map.get("undefined"));
     }
@@ -290,6 +291,165 @@ public class JSONTest
         String string = json.toJSON(new Object[]{bd});
         obj = Array.get(json.fromJSON(string), 0);
         assertInstanceOf(Double.class, obj);
+    }
+
+    @ParameterizedTest
+    @ValueSource(doubles = {Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY})
+    public void testGenerateNonFiniteDoubleIsRejected(double value)
+    {
+        assertThrows(IllegalArgumentException.class, () -> json.toJSON(value));
+        assertThrows(IllegalArgumentException.class, () -> json.toJSON((float)value));
+        assertThrows(IllegalArgumentException.class, () -> json.toJSON(Map.of("value", value)));
+        assertThrows(IllegalArgumentException.class, () -> json.toJSON(new Object[]{value}));
+        assertThrows(IllegalArgumentException.class, () -> json.toJSON(new double[]{value}));
+        JSON.Convertible convertible = new JSON.Convertible()
+        {
+            @Override
+            public void toJSON(Output out)
+            {
+                out.add("value", value);
+            }
+
+            @Override
+            public void fromJSON(Map<String, Object> object)
+            {
+            }
+        };
+        assertThrows(IllegalArgumentException.class, () -> json.toJSON(convertible));
+        HashMap<String, Object> map = new HashMap<>();
+        map.put("value", value);
+        assertThrows(IllegalArgumentException.class, () -> json.toJSON(map, "  "));
+        map.put("value", (float)value);
+        assertThrows(IllegalArgumentException.class, () -> json.toJSON(map, "  "));
+
+        // Other Number types.
+        DoubleAdder adder = new DoubleAdder();
+        adder.add(value);
+        assertThrows(IllegalArgumentException.class, () -> json.toJSON(adder));
+        assertThrows(IllegalArgumentException.class, () -> json.toJSON(new Object[]{adder}));
+        map.put("value", adder);
+        assertThrows(IllegalArgumentException.class, () -> json.toJSON(map, "  "));
+    }
+
+    @Test
+    public void testGenerateLargeNumbers()
+    {
+        // Their doubleValue() is infinite, but they are valid JSON numbers.
+        BigDecimal bigDecimal = new BigDecimal("1E+400");
+        BigInteger bigInteger = new BigInteger("9".repeat(400));
+        assertEquals("[1E+400," + bigInteger + "]", json.toJSON(new Object[]{bigDecimal, bigInteger}));
+        HashMap<String, Object> map = new HashMap<>();
+        map.put("value", bigInteger);
+        assertThat(json.toJSON(map, "  "), containsString("\"value\": " + bigInteger));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"-", "[-]", "{\"a\":-}", "-.5", "-e5", "-E5", "[-.5]", "{\"a\":-e5}"})
+    public void testParseSignWithoutDigitsIsRejected(String input)
+    {
+        assertThrows(IllegalStateException.class, () -> json.fromJSON(input));
+        assertThrows(IllegalStateException.class, () -> json.fromJSON(new StringReader(input)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"+5", "0-5", "0+5", "-+5", "-0-", "0+", "[0-5]", "[0+5]", "[-+5]", "[-0-]", "[0+]", "{\"a\":0+5}"})
+    public void testParseMisplacedSignIsRejected(String input)
+    {
+        assertThrows(IllegalStateException.class, () -> json.fromJSON(input));
+        assertThrows(IllegalStateException.class, () -> json.fromJSON(new StringReader(input)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "01", "-01", "00", "[01]", "{\"a\":01}",
+        "1.", "-1.", "[1.]", "1.e5", "[1.e5]",
+        "1e", "1e+", "1E-", "[1e]",
+        "[1.2.3]", "[1e5e5]", "[1e5.5]", "[1e+-5]", "[1e5-]",
+        "\u0661", "[1\u0661]"
+    })
+    public void testParseMalformedNumberIsRejected(String input)
+    {
+        assertThrows(IllegalStateException.class, () -> json.fromJSON(input));
+        assertThrows(IllegalStateException.class, () -> json.fromJSON(new StringReader(input)));
+    }
+
+    @Test
+    public void testParseValidNumbers()
+    {
+        assertEquals(0L, json.fromJSON("0"));
+        assertEquals(10L, json.fromJSON("10"));
+        assertEquals(0.5, json.fromJSON("0.5"));
+        assertEquals(0.0, json.fromJSON("0e0"));
+        assertEquals(1e7, json.fromJSON("1e007"));
+        assertEquals(125.0, json.fromJSON("1.25E2"));
+        assertArrayEquals(new Object[]{0L, 0.0, 10L, -0.5}, (Object[])json.fromJSON("[0,0.0,10,-0.5]"));
+    }
+
+    @Test
+    public void testParseValidSigns()
+    {
+        assertEquals(-5L, json.fromJSON("-5"));
+        assertEquals(0L, json.fromJSON("-0"));
+        assertEquals(1e5, json.fromJSON("1e+5"));
+        assertEquals(1e-5, json.fromJSON("1E-5"));
+        assertEquals(-1.5e3, json.fromJSON("-1.5e+3"));
+        assertEquals(-0.5e-3, json.fromJSON("-0.5E-3"));
+        assertArrayEquals(new Object[]{-5L, 1e5, -1e-5}, (Object[])json.fromJSON("[-5,1e+5,-1E-5]"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1e999", "-1e999", "1.0E400", "[1e999]", "{\"value\": 1e999}"})
+    public void testParseOverflowingNumberIsRejected(String input)
+    {
+        assertThrows(IllegalStateException.class, () -> json.fromJSON(input));
+        assertThrows(IllegalStateException.class, () -> json.fromJSON(new StringReader(input)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"NaN", "-NaN", "Infinity", "-Infinity", "[NaN]", "{\"value\": NaN}", "{\"value\": Infinity}"})
+    public void testParseNonFiniteLiteralIsRejected(String input)
+    {
+        assertThrows(IllegalStateException.class, () -> json.fromJSON(input));
+        assertThrows(IllegalStateException.class, () -> json.fromJSON(new StringReader(input)));
+    }
+
+    public static List<Object[]> integerBoundaries()
+    {
+        List<Object[]> result = new ArrayList<>();
+        // Integers at the edges of the long range, and beyond.
+        result.add(new Object[]{"9223372036854775807", Long.MAX_VALUE});
+        result.add(new Object[]{"-9223372036854775808", Long.MIN_VALUE});
+        result.add(new Object[]{"9223372036854775808", 9223372036854775808D});
+        result.add(new Object[]{"-9223372036854775809", -9223372036854775809D});
+        result.add(new Object[]{"18446744073709551616", 18446744073709551616D});
+        result.add(new Object[]{"99999999999999999999", 99999999999999999999D});
+        result.add(new Object[]{"-99999999999999999999", -99999999999999999999D});
+        result.add(new Object[]{"99999999999999999999.5", 99999999999999999999.5D});
+        result.add(new Object[]{"99999999999999999999e2", 99999999999999999999e2D});
+        return result;
+    }
+
+    @ParameterizedTest(name = "[{index}] {0} -> {1}")
+    @MethodSource("integerBoundaries")
+    public void testParseIntegerBoundaries(String input, Number expected)
+    {
+        assertEquals(expected, json.fromJSON(input));
+        assertEquals(expected, json.fromJSON(new StringReader(input)));
+        assertArrayEquals(new Object[]{expected, 1L}, (Object[])json.fromJSON("[" + input + ",1]"));
+    }
+
+    @Test
+    public void testLongRoundTrip()
+    {
+        Map<String, Object> data = Map.of("max", Long.MAX_VALUE, "min", Long.MIN_VALUE);
+        assertEquals(data, json.fromJSON(json.toJSON(data)));
+    }
+
+    @Test
+    public void testFiniteDoubleRoundTrip()
+    {
+        Map<String, Object> data = Map.of("max", Double.MAX_VALUE, "min", -Double.MAX_VALUE, "tiny", Double.MIN_VALUE);
+        assertEquals(data, json.fromJSON(json.toJSON(data)));
     }
 
     @Test
@@ -601,7 +761,7 @@ public class JSONTest
             }
         }
     }
-    
+
     @Test
     public void testPrettyOutput()
     {
@@ -616,7 +776,6 @@ public class JSONTest
             assertEquals("  \"name\": \"fred\", ", reader.readLine());
             assertEquals("  \"w0\": woggle0<<woggle1<<null>>-101>>100, ", reader.readLine());
             assertEquals("  \"onehundred\": 100, ", reader.readLine());
-            assertEquals("  \"NaN\": null, ", reader.readLine());
             assertEquals("  \"map\": {", reader.readLine());
             assertEquals("    \"a\": -100.0", reader.readLine());
             assertEquals("  }, ", reader.readLine());
