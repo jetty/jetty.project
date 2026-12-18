@@ -39,18 +39,9 @@ public abstract class EncoderSink implements Content.Sink
     public void write(boolean last, ByteBuffer content, Callback callback)
     {
         if (content != null || last)
-        {
-            if (encodeBufferCallback.reset(last, content, callback))
-                encodeBufferCallback.iterate();
-            else if (encodeBufferCallback.isClosed())
-                callback.failed(new IllegalStateException("Already released"));
-            else
-                callback.failed(new WritePendingException());
-        }
+            encodeBufferCallback.write(last, content, callback);
         else
-        {
             callback.succeeded();
-        }
     }
 
     /**
@@ -64,12 +55,7 @@ public abstract class EncoderSink implements Content.Sink
      */
     public void fail(Throwable failure)
     {
-        // The callback is created with needReset=true, so it is COMPLETE before the first write and between
-        // writes (only reset() makes it IDLE): then abort() returns false and the sink must be released here.
-        // abort() also returns false if the callback is already aborted or closed; closeAndRelease() is idempotent.
-        // If a write is in progress, abort() returns true, and onCompleteFailure() releases once it is complete.
-        if (!encodeBufferCallback.abort(failure))
-            encodeBufferCallback.closeAndRelease();
+        encodeBufferCallback.fail(failure);
     }
 
     /**
@@ -112,6 +98,7 @@ public abstract class EncoderSink implements Content.Sink
         private final AtomicReference<State> state = new AtomicReference<>(State.INITIAL);
         private final AtomicBoolean released = new AtomicBoolean();
         private final AtomicReference<Callback> currentWriteCallbackRef = new AtomicReference<>(Callback.NOOP);
+        private final AtomicReference<Throwable> failure = new AtomicReference<>();
         private ByteBuffer content;
         private boolean last;
 
@@ -120,19 +107,53 @@ public abstract class EncoderSink implements Content.Sink
             super(true);
         }
 
-        private boolean reset(boolean last, ByteBuffer content, Callback callback)
+        private void write(boolean last, ByteBuffer content, Callback callback)
         {
             if (!reset())
-                return false;
+            {
+                callback.failed(isClosed() ? getFailure() : new WritePendingException());
+                return;
+            }
             this.content = content == null ? BufferUtil.EMPTY_BUFFER : content;
             this.last = last;
             this.currentWriteCallbackRef.set(callback);
-            // A concurrent fail() may have aborted this IDLE callback between reset() and the
-            // assignments above: onCompleteFailure() then either took this write's callback and
-            // failed it, or took NOOP, and this write's callback must be failed here.
-            if (isAborted())
-                this.currentWriteCallbackRef.getAndSet(Callback.NOOP).failed(new IllegalStateException("Already released"));
-            return true;
+            // A concurrent fail() records its cause before aborting, and its abort() may have landed
+            // just before or just after the reset() above. Either way this write must not encode():
+            // fail its callback, unless onCompleteFailure() already took it and failed it.
+            if (failure.get() != null)
+            {
+                currentWriteCallbackRef.getAndSet(Callback.NOOP).failed(getFailure());
+                return;
+            }
+            iterate();
+        }
+
+        private void fail(Throwable cause)
+        {
+            // Record the cause first, so that a write racing with this method does not encode().
+            failure.compareAndSet(null, cause);
+            // The release is left to onCompleteSuccess() and onCompleteFailure(),
+            // so that it never happens while a write is in progress.
+            while (true)
+            {
+                // A write is in progress, or the callback is IDLE: onCompleteFailure()
+                // releases once the write is complete, or immediately if IDLE.
+                if (abort(cause))
+                    return;
+                // Already aborted or closed: onCompleteFailure() has released, or will release.
+                if (isAborted() || isClosed())
+                    return;
+                // COMPLETE between writes (the callback is created with needReset=true, so it is
+                // also COMPLETE before the first write): make it IDLE so that the next abort()
+                // completes it. If a write was started concurrently, the next abort() aborts it.
+                reset();
+            }
+        }
+
+        private Throwable getFailure()
+        {
+            Throwable cause = failure.get();
+            return cause == null ? new IllegalStateException("Already released") : cause;
         }
 
         @Override
@@ -203,6 +224,7 @@ public abstract class EncoderSink implements Content.Sink
         @Override
         protected void onCompleteFailure(Throwable cause)
         {
+            failure.compareAndSet(null, cause);
             // No last write may follow a failed write (e.g. when the client closed the connection),
             // so release now, once the scheduled write has completed and before notifying the
             // callback so that no further write can race with the release.
