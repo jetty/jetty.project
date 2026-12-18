@@ -183,7 +183,8 @@ def mavenBuild(jdk, cmdline, mvnName) {
           def gcloudImage = " -Dgcloud.docker.image.name=nexus-service.nexus.svc.cluster.local:8082/google.com/cloudsdktool/cloud-sdk "
           // fork PRs run this Jenkinsfile from the base branch, so the file may already be gone
           sh "mvn $extraArgs $dashProfile $gcloudImage -s $GLOBAL_MVN_SETTINGS -DsettingsPath=$GLOBAL_MVN_SETTINGS -Dmaven.repo.uri=http://nexus-service.nexus.svc.cluster.local:8081/repository/maven-public/ -ntp -Dmaven.repo.local=.repository -Pci -V -B -e -U $cmdline"
-          if(saveHome()) {
+          // the reproducible build stage would overwrite the jdk25 jetty-home archive
+          if(saveHome() && env.STAGE_NAME != "Reproducible Build") {
             archiveArtifacts artifacts: ".repository/org/eclipse/jetty/jetty-home/**/jetty-home-*", allowEmptyArchive: true, onlyIfSuccessful: false
           }
         }

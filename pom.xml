@@ -2157,6 +2157,19 @@
       </properties>
     </profile>
     <profile>
+      <!-- source archive build: git-commit-id sets nothing, so say unknown instead of shipping ${git.commit.id} -->
+      <id>no-git</id>
+      <activation>
+        <file>
+          <missing>${maven.multiModuleProjectDirectory}/.git</missing>
+        </file>
+      </activation>
+      <properties>
+        <git.commit.id>unknown</git.commit.id>
+        <git.commit.time>unknown</git.commit.time>
+      </properties>
+    </profile>
+    <profile>
       <id>config</id>
       <activation>
         <file>

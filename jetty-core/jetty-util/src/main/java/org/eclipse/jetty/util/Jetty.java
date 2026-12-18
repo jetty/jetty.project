@@ -31,7 +31,7 @@ public class Jetty
     public static final String GIT_HASH;
 
     /**
-     * a formatted build timestamp with pattern yyyy-MM-dd'T'HH:mm:ssXXX
+     * The git commit time of this build, as yyyy-MM-dd'T'HH:mm:ssXXX, or "unknown".
      */
     public static final String BUILD_TIMESTAMP;
     private static final Properties __buildProperties = new Properties();
