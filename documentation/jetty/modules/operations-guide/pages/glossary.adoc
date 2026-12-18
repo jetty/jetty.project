@@ -64,7 +64,8 @@ See xref:arch/index.adoc#jetty-base[Architecture Overview] for details.
 `$JETTY_HOME`::
 The directory containing the Jetty distribution binaries and default configuration.
 This directory should not be modified; all customizations should go in `$JETTY_BASE`.
-See xref:arch/index.adoc#jetty-base[Architecture Overview] for details.
+The distribution is assembled from a core layer plus one layer per supported Jakarta EE environment, so its libraries are grouped by layer.
+See xref:arch/index.adoc#jetty-base[Architecture Overview] and the xref:arch/index.adoc#jetty-home-layout[`$JETTY_HOME` distribution layout] for details.
 
 [[lifecycle]]
 LifeCycle::
