@@ -16,8 +16,10 @@ package org.eclipse.jetty.server.handler;
 import java.io.ByteArrayOutputStream;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.Objects;
 
 import org.eclipse.jetty.http.HttpField;
 import org.eclipse.jetty.http.HttpHeader;
@@ -57,8 +59,9 @@ public class DumpHandler extends Handler.Abstract
     private static final Logger LOG = LoggerFactory.getLogger(DumpHandler.class);
 
     private final Blocker.Shared _blocker = new Blocker.Shared();
-    private final String _label;
     private final CounterStatistic _handled = new CounterStatistic();
+    private String _label;
+    private Charset _responseEncoding = StandardCharsets.ISO_8859_1;
 
     public DumpHandler()
     {
@@ -74,6 +77,26 @@ public class DumpHandler extends Handler.Abstract
     public CounterStatistic getHandledCounter()
     {
         return _handled;
+    }
+
+    /**
+     * @return the charset used to encode the dump response body, never {@code null}
+     * (defaults to {@link StandardCharsets#ISO_8859_1})
+     */
+    public Charset getResponseEncoding()
+    {
+        return _responseEncoding;
+    }
+
+    /**
+     * Set the charset used to encode the dump response body. It is also advertised in the
+     * {@code Content-Type} response header so a client decodes the body with the same charset.
+     *
+     * @param responseEncoding the response body charset, must not be {@code null}
+     */
+    public void setResponseEncoding(Charset responseEncoding)
+    {
+        this._responseEncoding = Objects.requireNonNull(responseEncoding, "responseEncoding");
     }
 
     @Override
@@ -165,10 +188,11 @@ public class DumpHandler extends Handler.Abstract
                 return true;
             }
 
-            response.getHeaders().put(HttpHeader.CONTENT_TYPE, MimeTypes.Type.TEXT_HTML.asString());
+            response.getHeaders().put(HttpHeader.CONTENT_TYPE,
+                MimeTypes.Type.TEXT_HTML.asString() + ";charset=" + _responseEncoding.name());
 
             ByteArrayOutputStream buf = new ByteArrayOutputStream(2048);
-            Writer writer = new OutputStreamWriter(buf, StandardCharsets.ISO_8859_1);
+            Writer writer = new OutputStreamWriter(buf, _responseEncoding);
             writer.write("<html><h1>" + _label + "</h1>\n");
             writer.write("<pre>httpURI=" + httpURI + "</pre><br/>\n");
             writer.write("<pre>httpURI.path=" + httpURI.getPath() + "</pre><br/>\n");
