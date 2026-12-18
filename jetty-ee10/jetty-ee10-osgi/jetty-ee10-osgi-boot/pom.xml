@@ -4,7 +4,7 @@
   <parent>
     <groupId>org.eclipse.jetty.ee10.osgi</groupId>
     <artifactId>jetty-ee10-osgi</artifactId>
-    <version>12.1.14-SNAPSHOT</version>
+    <version>12.1.17-SNAPSHOT</version>
   </parent>
   <artifactId>jetty-ee10-osgi-boot</artifactId>
   <name>EE10 :: OSGi :: Boot</name>
@@ -69,8 +69,8 @@
               jakarta.mail.internet;version="2.0";resolution:=optional,
               jakarta.mail.search;version="2.0";resolution:=optional,
               jakarta.mail.util;version="2.0";resolution:=optional,
-              jakarta.servlet;version="[$(version;==;${ee10.jakarta.servlet.api.version}),$(version;+;${ee10.jakarta.servlet.api.version}))",
-              jakarta.servlet.http;version="[$(version;==;${ee10.jakarta.servlet.api.version}),$(version;+;${ee10.jakarta.servlet.api.version}))",
+              jakarta.servlet;version="[6.0,7.0)",
+              jakarta.servlet.http;version="[6.0,7.0)",
               jakarta.transaction;version="2.0.0";resolution:=optional,
               jakarta.transaction.xa;version="2.0.0";resolution:=optional,
               org.objectweb.asm;version="$(version;=;${asm.version})";resolution:=optional,

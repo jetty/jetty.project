@@ -25,12 +25,16 @@ import java.util.List;
 import java.util.Queue;
 import java.util.Set;
 
+import org.eclipse.jetty.http.MetaData;
 import org.eclipse.jetty.http2.ErrorCode;
 import org.eclipse.jetty.http2.FlowControlStrategy;
 import org.eclipse.jetty.http2.HTTP2Connection;
 import org.eclipse.jetty.http2.HTTP2Session;
 import org.eclipse.jetty.http2.HTTP2Stream;
+import org.eclipse.jetty.http2.frames.DataFrame;
+import org.eclipse.jetty.http2.frames.Frame;
 import org.eclipse.jetty.http2.frames.FrameType;
+import org.eclipse.jetty.http2.frames.HeadersFrame;
 import org.eclipse.jetty.http2.frames.WindowUpdateFrame;
 import org.eclipse.jetty.http2.hpack.HpackException;
 import org.eclipse.jetty.io.EndPoint;
@@ -241,6 +245,15 @@ public class HTTP2Flusher extends IteratingCallback implements Dumpable
                     continue;
                 }
 
+                // Trailers must not overtake the DATA frames of
+                // the same stream that are not fully generated.
+                if (hasDataPending(entry))
+                {
+                    if (LOG.isDebugEnabled())
+                        LOG.debug("Deferred {} on {}", entry, this);
+                    continue;
+                }
+
                 try
                 {
                     if (entry.generate(accumulator))
@@ -332,6 +345,38 @@ public class HTTP2Flusher extends IteratingCallback implements Dumpable
 
         accumulator.writeTo(session.getEndPoint(), false, this);
         return Action.SCHEDULED;
+    }
+
+    private boolean hasDataPending(HTTP2Session.Entry entry)
+    {
+        // HEADERS frames carrying trailers cannot be generated until
+        // all DATA frames for the same stream have been fully generated.
+        Frame frame = entry.frame();
+        if (frame.getType() != FrameType.HEADERS)
+            return false;
+        HeadersFrame headersFrame = (HeadersFrame)frame;
+        if (!headersFrame.isEndStream())
+            return false;
+        MetaData metaData = headersFrame.getMetaData();
+        if (metaData.isRequest() || metaData.isResponse())
+            return false;
+        int streamId = headersFrame.getStreamId();
+        // Scan the whole queue, because DATA frame interleaving re-arranges the queue,
+        // and DATA frames may end up after the corresponding HEADERS trailers frame.
+        for (HTTP2Session.Entry pendingEntry : pendingEntries)
+        {
+            Frame pendingFrame = pendingEntry.frame();
+            if (pendingFrame.getType() == FrameType.DATA)
+            {
+                DataFrame dataFrame = (DataFrame)pendingFrame;
+                if (dataFrame.getStreamId() == streamId)
+                {
+                    if (pendingEntry.getDataBytesRemaining() > 0)
+                        return true;
+                }
+            }
+        }
+        return false;
     }
 
     @Override

@@ -61,6 +61,7 @@ public class CrossOriginHandler extends Handler.Wrapper
     private static final Logger LOG = LoggerFactory.getLogger(CrossOriginHandler.class);
     private static final PreEncodedHttpField ACCESS_CONTROL_ALLOW_CREDENTIALS_TRUE = new PreEncodedHttpField(HttpHeader.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true");
     private static final PreEncodedHttpField VARY_ORIGIN = new PreEncodedHttpField(HttpHeader.VARY, HttpHeader.ORIGIN.asString());
+    private static final PreEncodedHttpField VARY_ACCESS_CONTROL_REQUEST_HEADERS = new PreEncodedHttpField(HttpHeader.VARY, HttpHeader.ACCESS_CONTROL_REQUEST_HEADERS.asString());
 
     private boolean allowCredentials = false;
     private Set<String> allowedHeaders = Set.of("Content-Type");
@@ -76,6 +77,7 @@ public class CrossOriginHandler extends Handler.Wrapper
     private final Set<Pattern> allowedOriginPatterns = new LinkedHashSet<>();
     private boolean anyTimingOriginAllowed;
     private final Set<Pattern> allowedTimingOriginPatterns = new LinkedHashSet<>();
+    private boolean anyHeadersAllowed;
     private PreEncodedHttpField accessControlAllowMethodsField;
     private PreEncodedHttpField accessControlAllowHeadersField;
     private PreEncodedHttpField accessControlExposeHeadersField;
@@ -95,7 +97,7 @@ public class CrossOriginHandler extends Handler.Wrapper
      * such as cookies or authentication headers.</p>
      * <p>For example, when the cross server allows credentials to be included, cross-origin
      * requests will contain cookies, otherwise they will not.</p>
-     * <p>The default is {@code true}.</p>
+     * <p>The default is {@code false}.</p>
      *
      * @param allow whether the cross server allows cross-origin requests to include credentials
      */
@@ -122,7 +124,8 @@ public class CrossOriginHandler extends Handler.Wrapper
      * Browsers are responsible to check whether the headers of the cross-origin
      * request are allowed, and if they are not produce an error.</p>
      * <p>The headers can be either the character {@code *} to indicate any
-     * header, or actual header names.</p>
+     * header (in which case the requested headers are reflected in the preflight
+     * response), or actual header names.</p>
      *
      * @param headers the set of allowed headers in a cross-origin request
      */
@@ -314,6 +317,7 @@ public class CrossOriginHandler extends Handler.Wrapper
     {
         resolveAllowedOrigins();
         resolveAllowedTimingOrigins();
+        anyHeadersAllowed = getAllowedHeaders().stream().map(String::trim).anyMatch("*"::equals);
         accessControlAllowMethodsField = new PreEncodedHttpField(HttpHeader.ACCESS_CONTROL_ALLOW_METHODS, String.join(",", getAllowedMethods()));
         accessControlAllowHeadersField = new PreEncodedHttpField(HttpHeader.ACCESS_CONTROL_ALLOW_HEADERS, String.join(",", getAllowedHeaders()));
         accessControlExposeHeadersField = new PreEncodedHttpField(HttpHeader.ACCESS_CONTROL_EXPOSE_HEADERS, String.join(",", getExposedHeaders()));
@@ -349,7 +353,7 @@ public class CrossOriginHandler extends Handler.Wrapper
             {
                 if (LOG.isDebugEnabled())
                     LOG.debug("preflight cross-origin request {}", request);
-                handlePreflightResponse(origins, response);
+                handlePreflightResponse(request, origins, response);
                 if (!isDeliverPreflightRequests())
                 {
                     if (LOG.isDebugEnabled())
@@ -457,7 +461,7 @@ public class CrossOriginHandler extends Handler.Wrapper
         return request.getHeaders().contains(HttpHeader.SEC_WEBSOCKET_VERSION);
     }
 
-    private void handlePreflightResponse(String origins, Response response)
+    private void handlePreflightResponse(Request request, String origins, Response response)
     {
         HttpFields.Mutable headers = response.getHeaders();
         headers.put(HttpHeader.ACCESS_CONTROL_ALLOW_ORIGIN, origins);
@@ -466,9 +470,18 @@ public class CrossOriginHandler extends Handler.Wrapper
         Set<String> allowedMethods = getAllowedMethods();
         if (!allowedMethods.isEmpty())
             headers.put(accessControlAllowMethodsField);
-        Set<String> allowedHeaders = getAllowedHeaders();
-        if (!allowedHeaders.isEmpty())
+        if (anyHeadersAllowed)
+        {
+            // The response depends on the requested headers, which are reflected.
+            headers.ensureField(VARY_ACCESS_CONTROL_REQUEST_HEADERS);
+            String requestedHeaders = request.getHeaders().get(HttpHeader.ACCESS_CONTROL_REQUEST_HEADERS);
+            if (requestedHeaders != null && !requestedHeaders.isBlank())
+                headers.put(HttpHeader.ACCESS_CONTROL_ALLOW_HEADERS, requestedHeaders);
+        }
+        else if (!getAllowedHeaders().isEmpty())
+        {
             headers.put(accessControlAllowHeadersField);
+        }
         long seconds = getPreflightMaxAge().toSeconds();
         if (seconds > 0)
             headers.put(accessControlMaxAge);

@@ -5,7 +5,7 @@
   <parent>
     <groupId>org.eclipse.jetty.tests</groupId>
     <artifactId>test-distribution</artifactId>
-    <version>12.1.14-SNAPSHOT</version>
+    <version>12.1.17-SNAPSHOT</version>
   </parent>
   <artifactId>test-distribution-common</artifactId>
   <packaging>jar</packaging>
@@ -13,11 +13,17 @@
 
   <properties>
     <bundle-symbolic-name>${project.groupId}.tests.distribution.common</bundle-symbolic-name>
+    <!-- Seconds to wait for a forked Jetty to start. Busy CI agents can need more than the default 30. -->
+    <home.start.timeout>60</home.start.timeout>
     <jetty.home>${project.build.directory}${file.separator}jetty-home</jetty.home>
     <!--    <junit.jupiter.execution.parallel.enabled>false</junit.jupiter.execution.parallel.enabled>-->
-    <junit.jupiter.execution.parallel.config.dynamic.factor>0.4</junit.jupiter.execution.parallel.config.dynamic.factor>
-    <junit.jupiter.execution.parallel.config.fixed.parallelism>2</junit.jupiter.execution.parallel.config.fixed.parallelism>
-    <!--    <junit.jupiter.execution.parallel.config.strategy>fixed</junit.jupiter.execution.parallel.config.strategy>-->
+    <!-- Each test forks one or more Jetty JVMs, so keep a hard cap on how many classes run at once.
+         The pool size cap stops JUnit adding extra workers while tests wait on those processes. -->
+    <junit.jupiter.execution.parallel.config.fixed.max-pool-size>3</junit.jupiter.execution.parallel.config.fixed.max-pool-size>
+    <junit.jupiter.execution.parallel.config.fixed.parallelism>3</junit.jupiter.execution.parallel.config.fixed.parallelism>
+    <junit.jupiter.execution.parallel.config.strategy>fixed</junit.jupiter.execution.parallel.config.strategy>
+    <!-- Keep in step with log4j.version in jetty-core-home logging-log4j1.mod -->
+    <log4j1.version>1.2.17</log4j1.version>
     <testcontainers-keycloak.version>3.9.1</testcontainers-keycloak.version>
   </properties>
 
@@ -63,11 +69,11 @@
     </dependency>
     <dependency>
       <groupId>org.apache.maven.resolver</groupId>
-      <artifactId>maven-resolver-transport-file</artifactId>
+      <artifactId>maven-resolver-transport-apache</artifactId>
     </dependency>
     <dependency>
       <groupId>org.apache.maven.resolver</groupId>
-      <artifactId>maven-resolver-transport-http</artifactId>
+      <artifactId>maven-resolver-transport-file</artifactId>
     </dependency>
     <dependency>
       <groupId>org.apache.maven.resolver</groupId>
@@ -146,6 +152,13 @@
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
+    </dependency>
+    <dependency>
+      <!-- maven-resolver-transport-apache stopped pulling commons-logging transitively in 2.0.25;
+           supply the SLF4J bridge so the Apache HTTP transport can initialize. -->
+      <groupId>org.slf4j</groupId>
+      <artifactId>jcl-over-slf4j</artifactId>
+      <version>${slf4j.version}</version>
     </dependency>
     <dependency>
       <groupId>org.slf4j</groupId>
@@ -361,7 +374,14 @@
         <artifactId>maven-dependency-plugin</artifactId>
         <executions>
           <execution>
-            <!-- we want to be sure all dependencies are available in the local repo -->
+            <!--
+              Prime the local repository with the third-party artifacts referenced by the
+              bundled modules' [files] sections, so DistributionTests.testValidateModules can
+              resolve every maven:// reference via a HEAD/local-repo check without downloading.
+              IMPORTANT: when a bundled module adds a new maven:// [files] coordinate (or bumps
+              a version), mirror it here (keeping the version property in step), otherwise
+              testValidateModules fails - especially offline - with "[files] Does not exist".
+            -->
             <id>copy-fake-deps</id>
             <goals>
               <goal>copy</goal>
@@ -419,6 +439,21 @@
                   <artifactId>native-windows-x86_64</artifactId>
                   <version>${brotli4j.version}</version>
                 </artifactItem>
+                <artifactItem>
+                  <groupId>org.slf4j</groupId>
+                  <artifactId>slf4j-reload4j</artifactId>
+                  <version>${slf4j.version}</version>
+                </artifactItem>
+                <artifactItem>
+                  <groupId>org.slf4j</groupId>
+                  <artifactId>log4j-over-slf4j</artifactId>
+                  <version>${slf4j.version}</version>
+                </artifactItem>
+                <artifactItem>
+                  <groupId>log4j</groupId>
+                  <artifactId>log4j</artifactId>
+                  <version>${log4j1.version}</version>
+                </artifactItem>
               </artifactItems>
               <outputDirectory>${project.build.directory}/fake-deps</outputDirectory>
               <overWriteReleases>false</overWriteReleases>
@@ -451,6 +486,7 @@
         <artifactId>maven-surefire-plugin</artifactId>
         <configuration>
           <systemPropertyVariables combine.children="append">
+            <home.start.timeout>${home.start.timeout}</home.start.timeout>
             <jetty.home>${jetty.home}${file.separator}jetty-home-${project.version}</jetty.home>
             <infinispan.docker.image.version>${infinispan.docker.image.version}</infinispan.docker.image.version>
             <infinispan.docker.image.name>${infinispan.docker.image.name}</infinispan.docker.image.name>

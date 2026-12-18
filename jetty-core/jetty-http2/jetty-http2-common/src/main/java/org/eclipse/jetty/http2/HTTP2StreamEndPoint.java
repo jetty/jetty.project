@@ -161,6 +161,7 @@ public abstract class HTTP2StreamEndPoint implements EndPoint, Invocable
                 data.release();
             shutdownOutput();
             stream.close();
+            stream.getSession().removeStream(stream);
             Connection connection = getConnection();
             if (connection != null)
                 connection.onClose(cause);

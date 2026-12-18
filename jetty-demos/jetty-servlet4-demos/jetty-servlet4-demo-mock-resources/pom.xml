@@ -4,7 +4,7 @@
   <parent>
     <groupId>org.eclipse.jetty.demos</groupId>
     <artifactId>jetty-servlet4-demos</artifactId>
-    <version>12.1.14-SNAPSHOT</version>
+    <version>12.1.17-SNAPSHOT</version>
   </parent>
   <artifactId>jetty-servlet4-demo-mock-resources</artifactId>
   <packaging>jar</packaging>
@@ -15,6 +15,11 @@
   </properties>
   <dependencies>
     <dependency>
+      <groupId>jakarta.mail</groupId>
+      <artifactId>jakarta.mail-api</artifactId>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
       <groupId>jakarta.servlet</groupId>
       <artifactId>jakarta.servlet-api</artifactId>
       <scope>provided</scope>
@@ -22,12 +27,6 @@
     <dependency>
       <groupId>jakarta.transaction</groupId>
       <artifactId>jakarta.transaction-api</artifactId>
-      <scope>provided</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.eclipse.jetty.orbit</groupId>
-      <artifactId>javax.mail.glassfish</artifactId>
-      <version>${ee8.javax.mail.glassfish.version}</version>
       <scope>provided</scope>
     </dependency>
   </dependencies>

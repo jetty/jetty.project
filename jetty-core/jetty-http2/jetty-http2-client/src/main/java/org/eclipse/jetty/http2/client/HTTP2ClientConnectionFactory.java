@@ -38,7 +38,6 @@ import org.eclipse.jetty.util.Promise;
 
 public class HTTP2ClientConnectionFactory implements ClientConnectionFactory
 {
-
     @Override
     public Connection newConnection(EndPoint endPoint, Map<String, Object> context)
     {

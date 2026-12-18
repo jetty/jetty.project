@@ -46,13 +46,6 @@ import org.eclipse.jetty.http.HttpStatus;
 import org.eclipse.jetty.http.HttpTester;
 import org.eclipse.jetty.http.UriCompliance;
 import org.eclipse.jetty.http.content.CachingHttpContentFactory;
-import org.eclipse.jetty.http.content.FileMappingHttpContentFactory;
-import org.eclipse.jetty.http.content.HttpContent;
-import org.eclipse.jetty.http.content.PreCompressedHttpContentFactory;
-import org.eclipse.jetty.http.content.ResourceHttpContentFactory;
-import org.eclipse.jetty.http.content.ValidatingCachingHttpContentFactory;
-import org.eclipse.jetty.http.content.VirtualHttpContentFactory;
-import org.eclipse.jetty.io.ByteBufferPool;
 import org.eclipse.jetty.logging.StacklessLogging;
 import org.eclipse.jetty.server.AllowedResourceAliasChecker;
 import org.eclipse.jetty.server.Handler;
@@ -658,19 +651,8 @@ public class ResourceHandlerTest
         _local.getConnectionFactory(HttpConfiguration.ConnectionFactory.class).getHttpConfiguration().setSendServerVersion(false);
         _server.addConnector(_local);
 
-        _rootResourceHandler = new ResourceHandler()
-        {
-            @Override
-            protected HttpContent.Factory newHttpContentFactory(ByteBufferPool.Sized byteBufferPool)
-            {
-                HttpContent.Factory contentFactory = new ResourceHttpContentFactory(getBaseResource(), getMimeTypes(), byteBufferPool);
-                contentFactory = new FileMappingHttpContentFactory(contentFactory);
-                contentFactory = new VirtualHttpContentFactory(contentFactory, getStyleSheet(), "text/css", byteBufferPool);
-                contentFactory = new PreCompressedHttpContentFactory(contentFactory, getPrecompressedFormats());
-                contentFactory = new ValidatingCachingHttpContentFactory(contentFactory, 0, byteBufferPool);
-                return contentFactory;
-            }
-        };
+        _rootResourceHandler = new ResourceHandler();
+        _rootResourceHandler.setCacheValidationTime(0);
         _rootResourceHandler.setWelcomeFiles("welcome.txt");
 
         _contextHandler = new ContextHandler("/context");
@@ -1202,6 +1184,33 @@ public class ResourceHandlerTest
 
         assertThat(contentFactory.getCachedFiles(), is(0));
         assertThat(contentFactory.getCachedSize(), is(0L));
+    }
+
+    @Test
+    public void testCacheValidationTimeNeverValidates() throws Exception
+    {
+        _server.stop();
+        _rootResourceHandler.setCacheValidationTime(-1);
+        _server.start();
+        Path file = docRoot.resolve("file.txt");
+        Files.writeString(file, "first");
+        String request = """
+            GET /context/file.txt HTTP/1.1\r
+            Host: local\r
+            Connection: close\r
+            \r
+            """;
+
+        assertThat(HttpTester.parseResponse(_local.getResponse(request)).getContent(), is("first"));
+
+        Files.writeString(file, "second");
+        Files.setLastModifiedTime(file, FileTime.from(Files.getLastModifiedTime(file).toInstant().plusSeconds(10)));
+        // Longer than the default validation time
+        Thread.sleep(1500);
+        assertThat(HttpTester.parseResponse(_local.getResponse(request)).getContent(), is("first"));
+
+        ((CachingHttpContentFactory)_rootResourceHandler.getHttpContentFactory()).flushCache();
+        assertThat(HttpTester.parseResponse(_local.getResponse(request)).getContent(), is("second"));
     }
 
     @Test

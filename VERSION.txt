@@ -1,4 +1,44 @@
-jetty-12.1.14-SNAPSHOT
+jetty-12.1.17-SNAPSHOT
+
+12.1.16 - 27 November 2026
+ + 577 Question: AbstractProxyServlet onServerResponseHeaders addHeader rather than setHeader
+ + 15657 HTTP/2: closed tunnel streams aren't deregistered from the session
+ + 15895 ResourceHandler eagerly consumes OPTIONS requests starting in release 12.1 (@kalayciburak)
+ + 16014 ServletChannelState.completed() can close the output of the next request on a recycled HTTP/2 channel
+ + 16048 HTTP/2 stream idle timeout answers a request still queued for a thread with 500 instead of 503
+ + 16065 ZstandardEncoderSink allocates a 3.5 MiB native zstd context for each response, whatever the response size
+ + 16069 ZstandardCompression starts one Cleaner thread per instance, and every HttpClient.start() creates a new instance: Cleaner threads pile up until GC
+ + 16090 ProxyConnectionFactory: PROXY v2 header larger than the input buffer hangs the connection; setMaxProxyHeader() above ~4 KB has no effect
+ + 16092 AdaptiveExecutionStrategy unable to produce due to NPE
+ + 16095 FastCGI client: response never completes when END_REQUEST arrives in a separate TCP segment (regression in 12.1)
+ + 16137 Use consistent behavior for unexpected extra response bytes in HttpClient
+ + 16183 Remove CompressionConfig TODOs
+ + 16209 Upgrade Quiche to version 0.30.1
+ + 16212 ZstandardEncoderSink sends EndDirective.END only once: a body that is a multiple of 128 KiB gets a zstd frame with no end ("Truncated source")
+
+12.1.15 - 05 November 2026
+ + 14127 Jetty Core webapps not deployed when directory contains dots (@sharanggupta)
+ + 14536 Jetty 12.1.6 ResourceHandler not respecting start of byte range request when setUseFileMapping is true (@sharanggupta)
+ + 15718 `HttpCookieUtils` ignores `expires` attribute
+ + 15760 Positive Max-Age does not take precedence over an expired Expires attribute
+ + 15802 Reparsing cookie loses Max-Age/Expire attributes
+ + 15883 Review EE10+ `DefaultServlet`'s 405 Method Not Allowed response when POST method is used
+ + 15888 EagerContentHandler swallows Callback.failed(), leaving QoSHandler permits occupied (@adityaanikam)
+ + 15941 permessage-deflate keeps a Deflater per session even with server_no_context_takeover (@stefanroex)
+ + 16020 Origin.Address.asString(), Strict-Transport-Security and Alt-Svc are formatted with the default Locale (non-ASCII digits)
+ + 16021 jetty-security declares junit-jupiter-engine / junit-jupiter-params as compile dependencies
+ + 16062 Support dynamic modification of KeyStore entries in SslContextFactory
+
+12.1.14 - 01 October 2026
+ + 15368 HTTP/2 client aborts exchange and loses response completed during server graceful shutdown (regression in 12.1.10 / 12.0.36 from #15134 / #14692)
+ + 15432 BrotliEncoderSink drops all but the last pulled buffer, silently truncating large Brotli responses
+ + 15678 CompressionHandler randomly truncates output
+ + 15733 ee11 servlet: ServletRequest.getServletContext() returns the source context, not the target, after a cross-context RequestDispatcher.include()
+ + 15807 ArrayByteBufferPool.clear() leaves the bucket's secondary QueuedPool poisoned: NPE on the next acquire()
+ + 15822 Introduce flag in Rewrite Rules to preserve UriCompliance Violations when rewriting URIs
+ + 15840 HTTP/1 response header overflow retry loses previously determined connection persistence
+ + 15869 `PathResource` incorrectly treats a classpath resource inside a JAR under a non-ASCII path as an alias
+ + 15871 SessionHandler uses ConnectionMetaData.isSecure() instead of Request.isSecure(), breaking secure session cookies behind ForwardedRequestCustomizer (@adityaanikam)
 
 12.1.13 - 04 September 2026
  + 14403 `RoundRobinConnectionPoolTest.testMultiplexWithMaxUsage()` on FCGI is flaky (@DragonFSKY)

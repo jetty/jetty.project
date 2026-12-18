@@ -6,10 +6,17 @@ Enables standard Servlet handling.
 [environment]
 ee11
 
-[depend]
+[depends]
 server
 sessions
 
+[ini]
+ee11.jakarta.servlet.api.version?=@version(jakarta.servlet:jakarta.servlet-api)@
+
+[files]
+maven://jakarta.servlet/jakarta.servlet-api/${ee11.jakarta.servlet.api.version}/jar|lib/ee11/support/jakarta.servlet.jakarta.servlet-api-${ee11.jakarta.servlet.api.version}.jar
+maven://org.eclipse.jetty.ee11/jetty-ee11-servlet/${jetty.version}/jar|lib/ee11/jetty-ee11-servlet-${jetty.version}.jar
+
 [lib]
-lib/@jakarta.servlet:jakarta.servlet-api@
-lib/jetty-ee11-servlet-${jetty.version}.jar
+lib/ee11/jetty-ee11-servlet-${jetty.version}.jar
+lib/ee11/support/jakarta.servlet.jakarta.servlet-api-${ee11.jakarta.servlet.api.version}.jar

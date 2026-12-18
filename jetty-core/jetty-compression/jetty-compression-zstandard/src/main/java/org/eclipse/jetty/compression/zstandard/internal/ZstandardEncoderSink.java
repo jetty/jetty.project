@@ -27,6 +27,7 @@ import org.eclipse.jetty.io.Content;
 import org.eclipse.jetty.io.RetainableByteBuffer;
 import org.eclipse.jetty.util.BufferUtil;
 import org.eclipse.jetty.util.Callback;
+import org.eclipse.jetty.util.compression.CompressionPool;
 import org.eclipse.jetty.util.thread.Invocable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,7 +38,6 @@ public class ZstandardEncoderSink extends EncoderSink
     {
         CONTINUE,
         END,
-        FLUSH,
         FINISHED
     }
 
@@ -52,13 +52,15 @@ public class ZstandardEncoderSink extends EncoderSink
     private final AtomicReference<State> state = new AtomicReference<>(State.CONTINUE);
     private final Cleaner.Cleanable cleanable;
 
-    public ZstandardEncoderSink(ZstandardCompression compression, Content.Sink sink, ZstandardEncoderConfig config)
+    public ZstandardEncoderSink(ZstandardCompression compression, ZstandardCompressCtxPool compressCtxPool, Content.Sink sink, ZstandardEncoderConfig config)
     {
         super(sink);
         this.compression = compression;
         this.bufferSize = config.getBufferSize();
-        this.compressCtx = new ZstdCompressCtx();
-        this.cleanable = compression.getCleaner().register(this, compressCtx::close);
+        CompressionPool<ZstdCompressCtx>.Entry compressCtxEntry = compressCtxPool.acquire();
+        this.compressCtx = compressCtxEntry.get();
+        // Return the context to the pool also if this sink is never released.
+        this.cleanable = compression.getCleaner().register(this, compressCtxEntry::release);
         this.compressCtx.setLevel(config.getCompressionLevel());
         if (config.getStrategy() >= 0)
             this.compressCtx.setStrategy(config.getStrategy());
@@ -69,6 +71,8 @@ public class ZstandardEncoderSink extends EncoderSink
     @Override
     protected void release()
     {
+        // The context must not be used once returned to the pool.
+        state.set(State.FINISHED);
         cleanable.clean();
     }
 
@@ -88,7 +92,6 @@ public class ZstandardEncoderSink extends EncoderSink
             {
                 case CONTINUE -> continueOp(last, content);
                 case END -> endOp(last);
-                case FLUSH -> flushOp(last);
                 case FINISHED -> null;
             };
             if (writeRecord != null)
@@ -165,41 +168,19 @@ public class ZstandardEncoderSink extends EncoderSink
         if (!last)
             throw new IllegalStateException("Directive.END not possible on non-last encode");
 
-        state.compareAndSet(State.END, State.FLUSH);
         RetainableByteBuffer outputBuf = compression.acquireByteBuffer(bufferSize);
-        // use zstd-jni END directive once.
         outputBuf.getByteBuffer().clear();
-        // only run END compress once
-        this.compressCtx.compressDirectByteBufferStream(outputBuf.getByteBuffer(), EMPTY_DIRECT_BUFFER, EndDirective.END);
+        // The END directive must be repeated until it reports that the frame is complete:
+        // zstd does not remember a previous END, and other directives do not end the frame.
+        boolean frameEnded = compressCtx.compressDirectByteBufferStream(outputBuf.getByteBuffer(), EMPTY_DIRECT_BUFFER, EndDirective.END);
         outputBuf.getByteBuffer().flip();
-        if (outputBuf.getByteBuffer().hasRemaining())
+        if (frameEnded || outputBuf.getByteBuffer().hasRemaining())
         {
+            if (frameEnded)
+                state.compareAndSet(State.END, State.FINISHED);
             Callback writeCallback = Callback.from(Invocable.InvocationType.NON_BLOCKING, outputBuf::release);
-            return new WriteRecord(false, outputBuf.getByteBuffer(), writeCallback);
+            return new WriteRecord(frameEnded, outputBuf.getByteBuffer(), writeCallback);
         }
-        outputBuf.release();
-        return null;
-    }
-
-    private WriteRecord flushOp(boolean last)
-    {
-        if (!last)
-            throw new IllegalStateException("Directive.END not possible on non-last encode");
-
-        RetainableByteBuffer outputBuf = compression.acquireByteBuffer(bufferSize);
-        // use zstd-jni FLUSH directive to flush remaining compressed bytes out
-        // of the internal zstd buffers.
-        outputBuf.getByteBuffer().clear();
-        boolean actualLast = this.compressCtx.compressDirectByteBufferStream(outputBuf.getByteBuffer(), EMPTY_DIRECT_BUFFER, EndDirective.FLUSH);
-        outputBuf.getByteBuffer().flip();
-        if (actualLast || outputBuf.getByteBuffer().hasRemaining())
-        {
-            if (actualLast)
-                state.compareAndSet(State.FLUSH, State.FINISHED);
-            Callback writeCallback = Callback.from(Invocable.InvocationType.NON_BLOCKING, outputBuf::release);
-            return new WriteRecord(actualLast, outputBuf.getByteBuffer(), writeCallback);
-        }
-
         outputBuf.release();
         return null;
     }
