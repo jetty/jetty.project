@@ -41,10 +41,10 @@
     <ee10.angus.mail.version>2.0.5</ee10.angus.mail.version>
     <ee10.jakarta.bom.version>10.0.0</ee10.jakarta.bom.version>
     <ee10.jakarta.servlet.jsp.jstl.impl.version>3.0.1</ee10.jakarta.servlet.jsp.jstl.impl.version>
-    <ee10.jakarta.xml.bind.impl.version>4.0.9</ee10.jakarta.xml.bind.impl.version>
+    <ee10.jakarta.xml.bind.impl.version>4.0.10</ee10.jakarta.xml.bind.impl.version>
     <ee10.jakarta.xml.jaxws.impl.version>4.0.5</ee10.jakarta.xml.jaxws.impl.version>
     <ee10.jersey.version>3.1.12</ee10.jersey.version>
-    <ee10.jsp.impl.version>10.1.62</ee10.jsp.impl.version>
+    <ee10.jsp.impl.version>10.1.63</ee10.jsp.impl.version>
     <ee10.weld.version>5.1.7.Final</ee10.weld.version>
   </properties>
 
