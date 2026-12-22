@@ -79,6 +79,7 @@ public class CrossOriginHandler extends Handler.Wrapper
     private boolean anyTimingOriginAllowed;
     private final Set<Pattern> allowedTimingOriginPatterns = new LinkedHashSet<>();
     private boolean anyHeadersAllowed;
+    private boolean anyMethodsAllowed;
     private PreEncodedHttpField accessControlAllowMethodsField;
     private PreEncodedHttpField accessControlAllowHeadersField;
     private PreEncodedHttpField accessControlExposeHeadersField;
@@ -319,6 +320,7 @@ public class CrossOriginHandler extends Handler.Wrapper
         resolveAllowedOrigins();
         resolveAllowedTimingOrigins();
         anyHeadersAllowed = getAllowedHeaders().stream().map(String::trim).anyMatch("*"::equals);
+        anyMethodsAllowed = getAllowedMethods().stream().map(String::trim).anyMatch("*"::equals);
         accessControlAllowMethodsField = new PreEncodedHttpField(HttpHeader.ACCESS_CONTROL_ALLOW_METHODS, String.join(",", getAllowedMethods()));
         accessControlAllowHeadersField = new PreEncodedHttpField(HttpHeader.ACCESS_CONTROL_ALLOW_HEADERS, String.join(",", getAllowedHeaders()));
         accessControlExposeHeadersField = new PreEncodedHttpField(HttpHeader.ACCESS_CONTROL_EXPOSE_HEADERS, String.join(",", getExposedHeaders()));
@@ -474,7 +476,7 @@ public class CrossOriginHandler extends Handler.Wrapper
             // "*" is not a wildcard for credentialed requests (Fetch standard),
             // so reflect the requested method instead of the literal "*".
             String requestedMethod = request.getHeaders().get(HttpHeader.ACCESS_CONTROL_REQUEST_METHOD);
-            if (isAllowCredentials() && allowedMethods.contains("*") && requestedMethod != null)
+            if (isAllowCredentials() && anyMethodsAllowed && requestedMethod != null && !requestedMethod.isBlank())
             {
                 headers.put(HttpHeader.ACCESS_CONTROL_ALLOW_METHODS, requestedMethod);
                 headers.ensureField(VARY_ACCESS_CONTROL_REQUEST_METHOD);
