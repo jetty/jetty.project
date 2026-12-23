@@ -107,6 +107,130 @@ This is the location for the Jetty binaries.
 `$JETTY_BASE`::
 This is the location for your configurations and customizations to the Jetty binaries.
 
+[[jetty-home-layout]]
+== `$JETTY_HOME` Distribution Layout
+
+The `$JETTY_HOME` distribution is assembled from a core layer plus one layer for each supported Jakarta EE environment (EE8, EE9, EE10, and EE11).
+Each layer contributes its own modules and libraries, so the jars in `$JETTY_HOME` are grouped by layer rather than kept in a single flat directory.
+
+A `$JETTY_HOME` directory looks like this:
+
+[source]
+----
+$JETTY_HOME
+├── bin/                <1>
+├── etc/                <2>
+├── lib/                <3>
+│   ├── support/        <4>
+│   ├── ee8/            <5>
+│   │   └── support/
+│   ├── ee9/
+│   │   └── support/
+│   ├── ee10/
+│   │   └── support/
+│   └── ee11/
+│       └── support/
+├── modules/            <6>
+├── start.jar           <7>
+├── README.adoc
+└── VERSION.txt
+----
+
+<1> Start scripts such as `jetty.sh`.
+<2> Default XML configuration files for the core server.
+<3> The core Jetty jars.
+<4> Third-party dependencies required by the core modules.
+<5> One directory per Jakarta EE environment, holding that environment's jars, with its own `support/` directory for that environment's third-party dependencies.
+<6> The module definitions provided by the distribution, from both the core layer and each environment layer.
+<7> The xref:start/index.adoc[Jetty start mechanism].
+
+As with the rest of `$JETTY_HOME`, these directories should not be modified; all customizations belong in `$JETTY_BASE`.
+
+[NOTE]
+====
+This layout changed in Jetty 12.1.x: environment-specific jars moved under per-environment `lib/ee#/` directories, and the third-party dependencies of core modules moved to `lib/support/`.
+If you are upgrading an existing `$JETTY_BASE` from Jetty 12.0.x, see the xref:programming-guide:migration/12.0-to-12.1.adoc#component-changes-lib-layout[migration guide] for the steps to relocate downloaded jars.
+====
+
+[[jetty-home-composite]]
+=== Assembling a Composite `$JETTY_HOME` from Overlays
+
+The standard `jetty-home-<version>` distribution is assembled from a set of _overlay_ artifacts, published to Maven Central alongside the full distribution:
+
+* `org.eclipse.jetty:jetty-core-home` -- the core layer (`bin/`, `etc/`, the core `modules/`, `start.jar`, `lib/`, and `lib/support/`).
+* `org.eclipse.jetty.ee8:jetty-ee8-home`, `org.eclipse.jetty.ee9:jetty-ee9-home`, `org.eclipse.jetty.ee10:jetty-ee10-home`, and `org.eclipse.jetty.ee11:jetty-ee11-home` -- one overlay per Jakarta EE environment, each contributing that environment's `modules/`, `lib/ee#/`, and `lib/ee#/support/`.
+
+Each overlay is published as a `zip` (and `tar.gz`).
+You can build your own _composite_ `$JETTY_HOME` that contains only the environments you need by unpacking the core overlay and then overlaying the environment(s) on top of it.
+
+For example, to build a composite core + EE10-only `$JETTY_HOME`:
+
+[source]
+----
+# Unpack the core overlay; it expands into a jetty-core-home-<version>/ directory
+# that becomes the $JETTY_HOME root.
+$ unzip jetty-core-home-{jetty-version}.zip
+$ mv jetty-core-home-{jetty-version} jetty-home
+
+# Overlay the EE10 environment on top. The environment overlays are rooted at the
+# distribution root, so they unpack straight into $JETTY_HOME, adding lib/ee10/
+# and the EE10 modules.
+$ cd jetty-home
+$ unzip ../jetty-ee10-home-{jetty-version}.zip
+----
+
+The result is a working composite `$JETTY_HOME` that supports only the EE10 environment and is smaller than the full distribution, because it never contains the EE8, EE9, or EE11 libraries.
+Overlay additional environments by unpacking their `jetty-ee#-home` zips into the same directory.
+
+[[jetty-home-pruning]]
+=== Pruning `$JETTY_HOME` for Containers
+
+When you build a container image, you often know exactly which single environment the image will run, so the libraries for every other environment are dead weight.
+You can start from the full distribution and prune the environments you do not use.
+
+For example, for an image that only ever deploys EE11 web applications:
+
+[source]
+----
+# In your $JETTY_BASE, enable EE11 deployment and an HTTP connector.
+$ cd $JETTY_BASE
+$ java -jar $JETTY_HOME/start.jar --add-modules=server,http,ee11-deploy
+
+# Deploy your EE11 web application.
+$ cp my-ee11-app.war $JETTY_BASE/webapps/
+
+# Remove the unused environment libraries from $JETTY_HOME to shrink the image.
+$ rm -rf $JETTY_HOME/lib/ee8 $JETTY_HOME/lib/ee9 $JETTY_HOME/lib/ee10
+----
+
+[WARNING]
+====
+Only remove the environments you are certain you will not enable.
+In most modules the environment's jars are declared in both the module's `[lib]` section (the runtime classpath) and its `[files]` section (what the module needs present, and where to fetch it from).
+Because of the `[files]` declaration, pruning is not silent: if you later enable a module from a pruned environment (for example `ee10-deploy`), start.jar finds the required file in neither `$JETTY_BASE` nor `$JETTY_HOME`, logs a `Missing Required File` error, and refuses to start.
+Keep the environment whose `+*-deploy+` module you enable.
+====
+
+If you need an environment back, you do not have to re-unpack the overlay.
+Running the start mechanism with `--create-files` re-downloads the jars declared in the `[files]` sections of the enabled modules:
+
+[source]
+----
+$ java -jar $JETTY_HOME/start.jar --create-files
+----
+
+Note that `--create-files` writes each file to its declared location relative to the directory it is run from.
+Run from a `$JETTY_BASE`, the restored jars are created under `$JETTY_BASE/lib/` (for example `$JETTY_BASE/lib/ee10/`), not back into the pruned `$JETTY_HOME`.
+
+[[jetty-home-auditing]]
+=== Security Auditing Benefits
+
+Working with a composite (overlay-built) or pruned `$JETTY_HOME` reduces the surface you have to audit:
+
+* The home contains only the jars for the environments you actually run, so the set of third-party dependencies you must track for CVEs matches your deployed surface, rather than every environment Jetty ships.
+* Libraries are grouped by layer -- core jars under `lib/` and `lib/support/`, and each environment under `lib/ee#/` and `lib/ee#/support/` -- so you can inventory, scan, or generate an SBOM for each layer independently and see at a glance which jars belong to which environment.
+* Pruning the environments you do not use removes jars that would otherwise be loadable, shrinking both the container attack surface and the volume of vulnerability-scan noise from code paths you never exercise.
+
 [[start]]
 == Start Mechanism
 
