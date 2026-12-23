@@ -62,6 +62,7 @@ public class CrossOriginHandler extends Handler.Wrapper
     private static final PreEncodedHttpField ACCESS_CONTROL_ALLOW_CREDENTIALS_TRUE = new PreEncodedHttpField(HttpHeader.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true");
     private static final PreEncodedHttpField VARY_ORIGIN = new PreEncodedHttpField(HttpHeader.VARY, HttpHeader.ORIGIN.asString());
     private static final PreEncodedHttpField VARY_ACCESS_CONTROL_REQUEST_HEADERS = new PreEncodedHttpField(HttpHeader.VARY, HttpHeader.ACCESS_CONTROL_REQUEST_HEADERS.asString());
+    private static final PreEncodedHttpField VARY_ACCESS_CONTROL_REQUEST_METHOD = new PreEncodedHttpField(HttpHeader.VARY, HttpHeader.ACCESS_CONTROL_REQUEST_METHOD.asString());
 
     private boolean allowCredentials = false;
     private Set<String> allowedHeaders = Set.of("Content-Type");
@@ -78,6 +79,7 @@ public class CrossOriginHandler extends Handler.Wrapper
     private boolean anyTimingOriginAllowed;
     private final Set<Pattern> allowedTimingOriginPatterns = new LinkedHashSet<>();
     private boolean anyHeadersAllowed;
+    private boolean anyMethodsAllowed;
     private PreEncodedHttpField accessControlAllowMethodsField;
     private PreEncodedHttpField accessControlAllowHeadersField;
     private PreEncodedHttpField accessControlExposeHeadersField;
@@ -318,6 +320,7 @@ public class CrossOriginHandler extends Handler.Wrapper
         resolveAllowedOrigins();
         resolveAllowedTimingOrigins();
         anyHeadersAllowed = getAllowedHeaders().stream().map(String::trim).anyMatch("*"::equals);
+        anyMethodsAllowed = getAllowedMethods().stream().map(String::trim).anyMatch("*"::equals);
         accessControlAllowMethodsField = new PreEncodedHttpField(HttpHeader.ACCESS_CONTROL_ALLOW_METHODS, String.join(",", getAllowedMethods()));
         accessControlAllowHeadersField = new PreEncodedHttpField(HttpHeader.ACCESS_CONTROL_ALLOW_HEADERS, String.join(",", getAllowedHeaders()));
         accessControlExposeHeadersField = new PreEncodedHttpField(HttpHeader.ACCESS_CONTROL_EXPOSE_HEADERS, String.join(",", getExposedHeaders()));
@@ -469,7 +472,20 @@ public class CrossOriginHandler extends Handler.Wrapper
             headers.put(ACCESS_CONTROL_ALLOW_CREDENTIALS_TRUE);
         Set<String> allowedMethods = getAllowedMethods();
         if (!allowedMethods.isEmpty())
-            headers.put(accessControlAllowMethodsField);
+        {
+            // "*" is not a wildcard for credentialed requests (Fetch standard),
+            // so reflect the requested method instead of the literal "*".
+            String requestedMethod = request.getHeaders().get(HttpHeader.ACCESS_CONTROL_REQUEST_METHOD);
+            if (isAllowCredentials() && anyMethodsAllowed && requestedMethod != null && !requestedMethod.isBlank())
+            {
+                headers.put(HttpHeader.ACCESS_CONTROL_ALLOW_METHODS, requestedMethod);
+                headers.ensureField(VARY_ACCESS_CONTROL_REQUEST_METHOD);
+            }
+            else
+            {
+                headers.put(accessControlAllowMethodsField);
+            }
+        }
         if (anyHeadersAllowed)
         {
             // The response depends on the requested headers, which are reflected.
