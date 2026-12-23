@@ -18,7 +18,9 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.concurrent.TimeoutException;
 
+import org.eclipse.jetty.io.content.AsyncContent;
 import org.eclipse.jetty.io.content.ContentSourceInputStream;
+import org.eclipse.jetty.util.Callback;
 import org.junit.jupiter.api.Test;
 
 import static java.nio.charset.StandardCharsets.US_ASCII;
@@ -26,6 +28,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.anyOf;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.sameInstance;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.fail;
 
 public class ContentSourceInputStreamTest
@@ -130,6 +133,42 @@ public class ContentSourceInputStreamTest
     }
 
     @Test
+    public void testZeroLengthReadDoesNotWaitForContent() throws Exception
+    {
+        try (NoDemandContent content = new NoDemandContent())
+        {
+            ContentSourceInputStream contentSourceInputStream = new ContentSourceInputStream(content);
+            assertThat(contentSourceInputStream.read(new byte[1], 0, 0), is(0));
+            assertThat(contentSourceInputStream.read(new byte[0]), is(0));
+        }
+    }
+
+    @Test
+    public void testReadNBytesDoesNotWaitForMoreThanItAskedFor() throws Exception
+    {
+        try (NoDemandContent content = new NoDemandContent())
+        {
+            content.write(false, ByteBuffer.wrap("abc".getBytes(US_ASCII)), Callback.NOOP);
+            ContentSourceInputStream contentSourceInputStream = new ContentSourceInputStream(content);
+            // readNBytes(int) reads zero bytes once it has the three it asked for
+            assertThat(new String(contentSourceInputStream.readNBytes(3), US_ASCII), is("abc"));
+        }
+    }
+
+    @Test
+    public void testReadChecksTheRange() throws Exception
+    {
+        try (NoDemandContent content = new NoDemandContent())
+        {
+            ContentSourceInputStream contentSourceInputStream = new ContentSourceInputStream(content);
+            byte[] buffer = new byte[2];
+            assertThrows(IndexOutOfBoundsException.class, () -> contentSourceInputStream.read(buffer, 1, 2));
+            assertThrows(IndexOutOfBoundsException.class, () -> contentSourceInputStream.read(buffer, -1, 0));
+            assertThrows(IndexOutOfBoundsException.class, () -> contentSourceInputStream.read(buffer, 3, 0));
+        }
+    }
+
+    @Test
     public void testTransientErrorsAreRethrownOnRead() throws Exception
     {
         TimeoutException originalFailure1 = new TimeoutException("timeout 1");
@@ -225,5 +264,18 @@ public class ContentSourceInputStreamTest
         assertThat(chunk.getFailure(), sameInstance(originalFailure));
 
         originalSource.close();
+    }
+
+    /**
+     * A source of the chunks written to it, which fails a read that waits for more.
+     */
+    private static class NoDemandContent extends AsyncContent
+    {
+        @Override
+        public void demand(Runnable demandCallback)
+        {
+            // AsyncContent's own fail(Throwable) hides JUnit's fail(String) here
+            throw new AssertionError("the read waits for content");
+        }
     }
 }
