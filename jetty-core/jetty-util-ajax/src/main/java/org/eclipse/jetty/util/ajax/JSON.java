@@ -484,12 +484,32 @@ public class JSON
                 appendNull(buffer);
                 return;
             }
-            buffer.append(String.valueOf(number));
+            buffer.append(toJSONNumber(number));
         }
         catch (IOException e)
         {
             throw new RuntimeException(e);
         }
+    }
+
+    /**
+     * <p>RFC 8259 does not allow non-finite numbers ({@code NaN} and {@code Infinity}),
+     * so they cannot be generated.</p>
+     * <p>The string form is checked, rather than {@link Number#doubleValue()},
+     * so that any {@code Number} type (e.g. {@code DoubleAdder}) is covered,
+     * while large {@code BigInteger} or {@code BigDecimal} values, whose
+     * {@code doubleValue()} is infinite but that are valid JSON, are allowed.</p>
+     *
+     * @param number the number to convert
+     * @return the JSON representation of the number
+     * @throws IllegalArgumentException if the number is non-finite
+     */
+    private static String toJSONNumber(Number number)
+    {
+        String string = String.valueOf(number);
+        if ("NaN".equals(string) || "Infinity".equals(string) || "-Infinity".equals(string))
+            throw new IllegalArgumentException("Non-finite number not allowed in JSON: " + string);
+        return string;
     }
 
     public void appendString(Appendable buffer, String string)
@@ -929,9 +949,6 @@ public class JSON
                     case 'u':
                         complete("undefined", source);
                         return null;
-                    case 'N':
-                        complete("NaN", source);
-                        return null;
                     case '/':
                         commentState = 1;
                         break;
@@ -1245,8 +1262,10 @@ public class JSON
     protected Number parseNumber(Source source)
     {
         boolean minus = false;
+        boolean digits = false;
         long number = 0;
         StringBuilder buffer = null;
+        NumberState state = null;
 
         longLoop:
         while (source.hasNext())
@@ -1264,25 +1283,46 @@ public class JSON
                 case '7':
                 case '8':
                 case '9':
-                    number = number * 10 + (c - '0');
+                    // A zero integer part cannot be followed by other digits, for example 01.
+                    if (digits && number == 0)
+                        throw new IllegalStateException("bad number in " + source);
+                    int digit = c - '0';
+                    // The magnitude is accumulated as an unsigned long,
+                    // so that it can reach 2^63 for Long.MIN_VALUE.
+                    long limit = minus ? Long.MIN_VALUE : Long.MAX_VALUE;
+                    if (Long.compareUnsigned(number, Long.divideUnsigned(limit - digit, 10)) > 0)
+                    {
+                        // Too large for a long, parse it as a double.
+                        buffer = newDoubleBuffer(minus, number);
+                        buffer.append(c);
+                        source.next();
+                        state = NumberState.INTEGER;
+                        break longLoop;
+                    }
+                    number = number * 10 + digit;
+                    digits = true;
                     source.next();
                     break;
                 case '-':
-                case '+':
-                    if (number != 0)
-                        throw new IllegalStateException("bad number");
+                    // Only one leading minus sign, for example not 0-5 or --5.
+                    if (digits || minus)
+                        throw new IllegalStateException("bad number in " + source);
                     minus = true;
                     source.next();
                     break;
+                case '+':
+                    // A plus sign is only allowed in the exponent.
+                    throw new IllegalStateException("bad number in " + source);
                 case '.':
                 case 'e':
                 case 'E':
-                    buffer = new StringBuilder(16);
-                    if (minus)
-                        buffer.append('-');
-                    buffer.append(number);
+                    // A sign without integer digits, for example -.5 or -e5.
+                    if (!digits)
+                        throw new IllegalStateException("bad number in " + source);
+                    buffer = newDoubleBuffer(minus, number);
                     buffer.append(c);
                     source.next();
+                    state = c == '.' ? NumberState.FRACTION_START : NumberState.EXPONENT_START;
                     break longLoop;
                 default:
                     break longLoop;
@@ -1290,8 +1330,14 @@ public class JSON
         }
 
         if (buffer == null)
+        {
+            // A sign without digits, for example -NaN or -Infinity.
+            if (!digits)
+                throw new IllegalStateException("bad number in " + source);
             return minus ? -1 * number : number;
+        }
 
+        // RFC 8259 section 6: [ "." 1*DIGIT ] [ ( "e" / "E" ) [ "-" / "+" ] 1*DIGIT ]
         doubleLoop:
         while (source.hasNext())
         {
@@ -1308,19 +1354,59 @@ public class JSON
                 case '7':
                 case '8':
                 case '9':
-                case '-':
+                    state = switch (state)
+                    {
+                        case FRACTION_START -> NumberState.FRACTION;
+                        case EXPONENT_START, EXPONENT_SIGN -> NumberState.EXPONENT;
+                        default -> state;
+                    };
+                    break;
                 case '.':
-                case '+':
+                    if (state != NumberState.INTEGER)
+                        throw new IllegalStateException("bad number in " + source);
+                    state = NumberState.FRACTION_START;
+                    break;
                 case 'e':
                 case 'E':
-                    buffer.append(c);
-                    source.next();
+                    if (state != NumberState.INTEGER && state != NumberState.FRACTION)
+                        throw new IllegalStateException("bad number in " + source);
+                    state = NumberState.EXPONENT_START;
+                    break;
+                case '-':
+                case '+':
+                    if (state != NumberState.EXPONENT_START)
+                        throw new IllegalStateException("bad number in " + source);
+                    state = NumberState.EXPONENT_SIGN;
                     break;
                 default:
                     break doubleLoop;
             }
+            buffer.append(c);
+            source.next();
         }
-        return Double.valueOf(buffer.toString());
+        // A fraction or an exponent must have at least one digit, for example not 1. or 1e.
+        if (state != NumberState.INTEGER && state != NumberState.FRACTION && state != NumberState.EXPONENT)
+            throw new IllegalStateException("bad number in " + source);
+        // A syntactically valid number may still overflow a double (e.g. "1e999"),
+        // but RFC 8259 does not allow non-finite numbers.
+        double result = Double.parseDouble(buffer.toString());
+        if (!Double.isFinite(result))
+            throw new IllegalStateException("number out of range in " + source);
+        return result;
+    }
+
+    private enum NumberState
+    {
+        INTEGER, FRACTION_START, FRACTION, EXPONENT_START, EXPONENT_SIGN, EXPONENT
+    }
+
+    private static StringBuilder newDoubleBuffer(boolean minus, long magnitude)
+    {
+        StringBuilder buffer = new StringBuilder(32);
+        if (minus)
+            buffer.append('-');
+        buffer.append(Long.toUnsignedString(magnitude));
+        return buffer;
     }
 
     protected void seekTo(char seek, Source source)
@@ -1785,15 +1871,9 @@ public class JSON
                 isCommaNeede = true;
                 continue;
             }
-            if (value instanceof Double d)
+            if (value instanceof Number n)
             {
-                sb.append(d);
-                isCommaNeede = true;
-                continue;
-            }
-            if (value instanceof Long l)
-            {
-                sb.append(l);
+                sb.append(toJSONNumber(n));
                 isCommaNeede = true;
                 continue;
             }

@@ -498,7 +498,7 @@ public class AsyncJSON
                 {
                     case NUMBER:
                     {
-                        Number value = numberBuilder.value();
+                        Number value = numberValue(BufferUtil.EMPTY_BUFFER);
                         stack.pop();
                         stack.peek().value(value);
                         break;
@@ -561,6 +561,7 @@ public class AsyncJSON
         stack.clear();
         chunks = null;
         nestingDepth = 0;
+        numberBuilder.reset();
     }
 
     private boolean parseAny(ByteBuffer buffer)
@@ -786,17 +787,31 @@ public class AsyncJSON
                 case '7':
                 case '8':
                 case '9':
-                    numberBuilder.appendDigit(currentByte);
-                    break;
+                    if (numberBuilder.appendDigit(currentByte))
+                        break;
+                    throw newInvalidJSON(buffer, "invalid number");
                 default:
                     buffer.position(buffer.position() - 1);
-                    Number value = numberBuilder.value();
+                    Number value = numberValue(buffer);
                     stack.pop();
                     stack.peek().value(value);
                     return true;
             }
         }
         return false;
+    }
+
+    private Number numberValue(ByteBuffer buffer)
+    {
+        // A sign without digits, for example "-", or a fraction
+        // or exponent without digits, for example "1." or "1e".
+        if (!numberBuilder.isComplete())
+            throw newInvalidJSON(buffer, "invalid number");
+        Number value = numberBuilder.value();
+        // RFC 8259 does not allow non-finite numbers.
+        if (value instanceof Double d && !Double.isFinite(d))
+            throw newInvalidJSON(buffer, "number out of range");
+        return value;
     }
 
     private boolean parseString(ByteBuffer buffer)
@@ -1421,6 +1436,7 @@ public class AsyncJSON
         //  0 => non-integer
         // -1 => negative integer
         private int integer = 1;
+        private boolean digits;
         private long value;
         private StringBuilder builder;
 
@@ -1446,31 +1462,69 @@ public class AsyncJSON
             }
             else
             {
-                if (value == 0)
+                // Only one leading minus sign, for example not 0-5, 0+5 or -+5;
+                // a plus sign is only allowed in the exponent.
+                if (b == '-' && integer == 1 && !digits)
                 {
-                    if (b == '-')
-                    {
-                        if (integer == 1)
-                        {
-                            integer = -1;
-                            return true;
-                        }
-                    }
-                    else
-                    {
-                        return true;
-                    }
+                    integer = -1;
+                    return true;
                 }
             }
             return false;
         }
 
-        private void appendDigit(byte b)
+        private boolean appendDigit(byte b)
         {
             if (integer == 0)
+            {
                 builder.append((char)b);
+            }
             else
-                value = value * 10 + (b - '0');
+            {
+                // A zero integer part cannot be followed by other digits, for example 01.
+                if (digits && value == 0)
+                    return false;
+                int digit = b - '0';
+                // The magnitude is accumulated as an unsigned long,
+                // so that it can reach 2^63 for Long.MIN_VALUE.
+                long limit = integer < 0 ? Long.MIN_VALUE : Long.MAX_VALUE;
+                if (Long.compareUnsigned(value, Long.divideUnsigned(limit - digit, 10)) > 0)
+                {
+                    // Too large for a long, parse it as a double.
+                    toNonInteger();
+                    builder.append((char)b);
+                }
+                else
+                {
+                    value = value * 10 + digit;
+                }
+            }
+            digits = true;
+            return true;
+        }
+
+        /**
+         * @return whether the number has digits in its integer part,
+         * and in its fraction and exponent, if any
+         */
+        private boolean isComplete()
+        {
+            if (!digits)
+                return false;
+            if (integer != 0)
+                return true;
+            char last = builder.charAt(builder.length() - 1);
+            return last >= '0' && last <= '9';
+        }
+
+        private void toNonInteger()
+        {
+            if (builder == null)
+                builder = new StringBuilder(32);
+            if (integer == -1)
+                builder.append('-');
+            integer = 0;
+            builder.append(Long.toUnsignedString(value));
         }
 
         private boolean appendAlpha(byte b)
@@ -1484,17 +1538,13 @@ public class AsyncJSON
                     return true;
                 }
             }
-            else
+            else if (digits)
             {
-                if (builder == null)
-                    builder = new StringBuilder(16);
-                if (integer == -1)
-                    builder.append('-');
-                integer = 0;
-                builder.append(value);
+                toNonInteger();
                 builder.append((char)b);
                 return true;
             }
+            // A sign without integer digits, for example -.5 or -e5.
             return false;
         }
 
@@ -1515,6 +1565,7 @@ public class AsyncJSON
         private void reset()
         {
             integer = 1;
+            digits = false;
             value = 0;
             if (builder != null)
                 builder.setLength(0);
