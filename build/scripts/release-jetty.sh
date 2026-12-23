@@ -185,6 +185,7 @@ if proceedyn "Are you sure you want to release using above? (y/N)" n; then
             echo "Credentials come from the <server> with id $DEPLOY_REPO_ID in your ~/.m2/settings.xml"
             mvn clean deploy -Dbuilt-by="Eclipse Jetty Team" -Peclipse-release $DEPLOY_OPTS \
                 -Dnjord.enabled=false \
+                -DdeployAtEnd=true \
                 -DaltDeploymentRepository="$DEPLOY_REPO_ID::$DEPLOY_REPO_URL"
         fi
     fi
