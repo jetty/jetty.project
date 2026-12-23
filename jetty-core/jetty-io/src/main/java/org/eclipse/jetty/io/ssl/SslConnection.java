@@ -37,6 +37,7 @@ import org.eclipse.jetty.io.AbstractEndPoint;
 import org.eclipse.jetty.io.ByteBufferPool;
 import org.eclipse.jetty.io.Connection;
 import org.eclipse.jetty.io.EndPoint;
+import org.eclipse.jetty.io.EofException;
 import org.eclipse.jetty.io.RetainableByteBuffer;
 import org.eclipse.jetty.io.WriteFlusher;
 import org.eclipse.jetty.util.BufferUtil;
@@ -1261,9 +1262,19 @@ public class SslConnection extends AbstractConnection implements Connection.Upgr
             }
             catch (Throwable x)
             {
-                close(x);
+                if (!shouldPreserveInput(x))
+                    close(x);
                 throw IO.rethrow(x);
             }
+        }
+
+        private boolean shouldPreserveInput(Throwable failure)
+        {
+            // A client may still read a response that the server sent
+            // before the write failed, so do not close the connection.
+            return failure instanceof EofException &&
+                _sslEngine.getUseClientMode() &&
+                isHandshakeSucceeded();
         }
 
         @Override
@@ -1684,6 +1695,7 @@ public class SslConnection extends AbstractConnection implements Connection.Upgr
             public void failed(final Throwable x)
             {
                 boolean failFillInterest;
+                boolean interested;
                 try (AutoLock ignored = _lock.lock())
                 {
                     if (LOG.isDebugEnabled())
@@ -1692,11 +1704,16 @@ public class SslConnection extends AbstractConnection implements Connection.Upgr
                     lockedDiscardEncryptedOutputBuffer();
 
                     _flushState = FlushState.IDLE;
+                    interested = _fillState == FillState.INTERESTED && shouldPreserveInput(x);
                     failFillInterest = _fillState == FillState.WAIT_FOR_FLUSH ||
-                        _fillState == FillState.INTERESTED;
+                        (_fillState == FillState.INTERESTED && !interested);
                     if (failFillInterest)
                         _fillState = FillState.IDLE;
                 }
+
+                // The read may have started this write instead of registering read interest.
+                if (interested)
+                    ensureFillInterested();
 
                 getExecutor().execute(() ->
                 {

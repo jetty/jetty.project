@@ -26,16 +26,19 @@ import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.SSLEngine;
+import javax.net.ssl.SSLEngineResult.HandshakeStatus;
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLSocket;
 
 import org.eclipse.jetty.io.ssl.SslConnection;
 import org.eclipse.jetty.toolchain.test.MavenTestingUtils;
 import org.eclipse.jetty.util.BufferUtil;
+import org.eclipse.jetty.util.Callback;
 import org.eclipse.jetty.util.FutureCallback;
 import org.eclipse.jetty.util.ssl.SslContextFactory;
 import org.eclipse.jetty.util.thread.QueuedThreadPool;
@@ -50,7 +53,9 @@ import org.slf4j.LoggerFactory;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -427,6 +432,77 @@ public class SslConnectionTest
 
                 assertNull(_writeCallback.get(1, TimeUnit.SECONDS));
             }
+        }
+    }
+
+    @Test
+    public void testPendingWriteFailureResumesRead() throws Exception
+    {
+        startSSL();
+        MemoryEndPointPipe pipe = new MemoryEndPointPipe(null, Runnable::run, null);
+        AbstractEndPoint networkEndPoint = (AbstractEndPoint)pipe.getLocalEndPoint();
+        SSLEngine clientEngine = _sslCtxFactory.newSSLEngine();
+        clientEngine.setUseClientMode(true);
+        SSLEngine serverEngine = _sslCtxFactory.newSSLEngine();
+        serverEngine.setUseClientMode(false);
+        Callback.Completable read = new Callback.Completable();
+        SslConnection client = new SslConnection(_bufferPool, Runnable::run, _sslCtxFactory, networkEndPoint, clientEngine)
+        {
+            @Override
+            protected SslEndPoint newSslEndPoint()
+            {
+                return new SslEndPoint()
+                {
+                    @Override
+                    protected void onIncompleteFlush()
+                    {
+                        // Let the read start the network write before the write side does.
+                        fillInterested(read);
+                        super.onIncompleteFlush();
+                    }
+                };
+            }
+        };
+        SslConnection server = new SslConnection(_bufferPool, Runnable::run, _sslCtxFactory, pipe.getRemoteEndPoint(), serverEngine);
+        EndPoint clientEndPoint = client.getSslEndPoint();
+        EndPoint serverEndPoint = server.getSslEndPoint();
+        try
+        {
+            clientEngine.beginHandshake();
+            serverEngine.beginHandshake();
+            for (int i = 0; i < 10; ++i)
+            {
+                clientEndPoint.fill(BufferUtil.EMPTY_BUFFER);
+                serverEndPoint.fill(BufferUtil.EMPTY_BUFFER);
+                if (clientEngine.getHandshakeStatus() == HandshakeStatus.NOT_HANDSHAKING &&
+                    serverEngine.getHandshakeStatus() == HandshakeStatus.NOT_HANDSHAKING)
+                    break;
+            }
+            // Also consume any post-handshake TLS records.
+            clientEndPoint.fill(BufferUtil.EMPTY_BUFFER);
+            assertEquals(HandshakeStatus.NOT_HANDSHAKING, clientEngine.getHandshakeStatus());
+            assertEquals(HandshakeStatus.NOT_HANDSHAKING, serverEngine.getHandshakeStatus());
+
+            pipe.setLocalEndPointMaxCapacity(1);
+            Callback.Completable write = new Callback.Completable();
+            clientEndPoint.write(write, BufferUtil.toBuffer("request"));
+            assertTrue(networkEndPoint.getWriteFlusher().isPending());
+            assertFalse(networkEndPoint.isFillInterested());
+
+            EofException failure = new EofException("write failure");
+            assertTrue(networkEndPoint.getWriteFlusher().onFail(failure));
+            assertSame(failure, assertThrows(ExecutionException.class, () -> write.get(5, TimeUnit.SECONDS)).getCause());
+
+            assertTrue(serverEndPoint.flush(BufferUtil.toBuffer("response")));
+            read.get(5, TimeUnit.SECONDS);
+            ByteBuffer buffer = BufferUtil.allocate(16);
+            clientEndPoint.fill(buffer);
+            assertEquals("response", BufferUtil.toString(buffer));
+        }
+        finally
+        {
+            clientEndPoint.close();
+            serverEndPoint.close();
         }
     }
 
