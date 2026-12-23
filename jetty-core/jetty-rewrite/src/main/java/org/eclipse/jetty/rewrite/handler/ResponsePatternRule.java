@@ -36,7 +36,7 @@ public class ResponsePatternRule extends PatternRule
     public ResponsePatternRule(@Name("pattern") String pattern, @Name("code") int code, @Name("message") String message)
     {
         super(pattern);
-        _code = code;
+        setCode(code);
         _message = message;
     }
 
@@ -57,6 +57,8 @@ public class ResponsePatternRule extends PatternRule
      */
     public void setCode(int code)
     {
+        if (!HttpStatus.isStatusCode(code))
+            throw new IllegalArgumentException("Invalid Status Code: " + code);
         _code = code;
     }
 
@@ -78,7 +80,10 @@ public class ResponsePatternRule extends PatternRule
     @Override
     public Handler apply(Handler input) throws IOException
     {
-        if (getCode() < HttpStatus.CONTINUE_100)
+        // setCode() rejects out-of-range values, so the only way to reach here with an
+        // invalid code is a rule left unconfigured via the default constructor (code 0);
+        // in that case the rule is a no-op.
+        if (!HttpStatus.isStatusCode(getCode()))
             return null;
 
         return new Handler(input)
