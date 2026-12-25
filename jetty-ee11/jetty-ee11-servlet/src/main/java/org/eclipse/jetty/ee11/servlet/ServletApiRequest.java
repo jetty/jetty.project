@@ -578,8 +578,15 @@ public class ServletApiRequest implements HttpServletRequest
         Session session = getRequest().getSession(create);
         if (session == null)
             return null;
-        if (session.isNew() && getAuthenticationState() instanceof AuthenticationState.Succeeded)
-            session.setAttribute(ManagedSession.SESSION_CREATED_SECURE, Boolean.TRUE);
+        try
+        {
+            if (session.isNew() && getAuthenticationState() instanceof AuthenticationState.Succeeded)
+                session.setAttribute(ManagedSession.SESSION_CREATED_SECURE, Boolean.TRUE);
+        }
+        catch (IllegalStateException e)
+        {
+            // The session was invalidated after the request resolved it
+        }
         return session.getApi();
     }
 
