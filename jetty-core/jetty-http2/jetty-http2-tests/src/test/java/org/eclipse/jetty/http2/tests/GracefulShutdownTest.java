@@ -26,6 +26,7 @@ import org.eclipse.jetty.http.HttpMethod;
 import org.eclipse.jetty.http.HttpStatus;
 import org.eclipse.jetty.http.HttpVersion;
 import org.eclipse.jetty.http.MetaData;
+import org.eclipse.jetty.http2.CloseState;
 import org.eclipse.jetty.http2.HTTP2Session;
 import org.eclipse.jetty.http2.SessionContainer;
 import org.eclipse.jetty.http2.api.Session;
@@ -45,6 +46,7 @@ import org.eclipse.jetty.util.component.Graceful;
 import org.eclipse.jetty.util.component.LifeCycle;
 import org.junit.jupiter.api.Test;
 
+import static org.awaitility.Awaitility.await;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -251,6 +253,58 @@ public class GracefulShutdownTest extends AbstractTest
         CompletableFuture<Void> completable = serverSession.shutdown();
         // Verify that it is completed.
         assertTrue(completable.isDone());
+    }
+
+    @Test
+    public void testGracefulShutdownWhileClosingAfterConnectionLost() throws Exception
+    {
+        CountDownLatch serverRequestLatch = new CountDownLatch(1);
+        CountDownLatch serverCloseLatch = new CountDownLatch(1);
+        AtomicReference<CompletableFuture<Void>> shutdownRef = new AtomicReference<>();
+        start(new ServerSessionListener()
+        {
+            @Override
+            public Stream.Listener onNewStream(Stream stream, HeadersFrame frame)
+            {
+                // Closing the connection also stops the session, which would complete the shutdown.
+                // Delay the stop until the session is closed, so that it has no effect.
+                HTTP2Session session = (HTTP2Session)stream.getSession();
+                session.addEventListener(new LifeCycle.Listener()
+                {
+                    @Override
+                    public void lifeCycleStopping(LifeCycle event)
+                    {
+                        await().atMost(5, TimeUnit.SECONDS).until(() -> session.getCloseState() == CloseState.CLOSED);
+                    }
+                });
+
+                // Do not respond, so that the stream is
+                // pending when the connection is lost.
+                serverRequestLatch.countDown();
+                return new Stream.Listener() {};
+            }
+
+            @Override
+            public void onClose(Session session, GoAwayFrame frame, Callback callback)
+            {
+                // Simulate a race condition where session.shutdown() is called
+                // while the session is closing because the connection was lost.
+                shutdownRef.set(session.shutdown());
+                serverCloseLatch.countDown();
+                callback.succeeded();
+            }
+        });
+
+        Session clientSession = newClientSession(new Session.Listener() {});
+        MetaData.Request request = newRequest(HttpMethod.POST.asString(), HttpFields.EMPTY);
+        clientSession.newStream(new HeadersFrame(request, null, false), new Stream.Listener() {});
+        assertTrue(serverRequestLatch.await(5, TimeUnit.SECONDS));
+
+        // Drop the connection without sending a GOAWAY.
+        ((HTTP2Session)clientSession).disconnect();
+
+        assertTrue(serverCloseLatch.await(5, TimeUnit.SECONDS));
+        assertNull(shutdownRef.get().get(5, TimeUnit.SECONDS));
     }
 
     @Test
