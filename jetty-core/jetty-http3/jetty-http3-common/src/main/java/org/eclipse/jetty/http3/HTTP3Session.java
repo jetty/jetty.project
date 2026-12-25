@@ -651,10 +651,13 @@ public abstract class HTTP3Session extends ContainerLifeCycle implements Session
         CompletableFuture<Session> shutdown;
         try (AutoLock ignored = lock.lock())
         {
+            // Always set the shutdown completable, to ensure that calls
+            // to shutdown() from now on return a completed one.
+            if (this.shutdown == null)
+                this.shutdown = new Promise.Completable<>();
             shutdown = this.shutdown;
         }
-        if (shutdown != null)
-            shutdown.complete(null);
+        shutdown.complete(null);
     }
 
     private void tryRunZeroStreamsAction()
@@ -749,7 +752,7 @@ public abstract class HTTP3Session extends ContainerLifeCycle implements Session
 
         // Nothing more inwards to propagate the
         // close to, start propagating outwards.
-        disconnect(error, reason, Promise.Invocable.noop());
+        terminateAndDisconnect(error, reason, Promise.Invocable.noop());
     }
 
     private Map<Long, Long> notifyPreface()
