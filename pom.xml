@@ -298,7 +298,7 @@
     <maven.resources.plugin.version>3.5.0</maven.resources.plugin.version>
     <maven.retryFailedDeploymentCount>10</maven.retryFailedDeploymentCount>
     <maven.shade.plugin.version>3.6.2</maven.shade.plugin.version>
-    <maven.source.plugin.version>3.4.0</maven.source.plugin.version>
+    <maven.source.plugin.version>3.5.0</maven.source.plugin.version>
     <maven.surefire.plugin.version>3.7.0</maven.surefire.plugin.version>
     <maven.version>3.9.9</maven.version>
     <maven.war.plugin.version>3.5.1</maven.war.plugin.version>
