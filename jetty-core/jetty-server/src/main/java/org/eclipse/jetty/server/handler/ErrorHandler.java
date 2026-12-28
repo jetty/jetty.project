@@ -330,6 +330,7 @@ public class ErrorHandler implements Request.Handler
         writer.write("<meta http-equiv=\"Content-Type\" content=\"text/html;charset=");
         writer.write(charset.name());
         writer.write("\"/>\n");
+        writer.write("<meta name=\"color-scheme\" content=\"light dark\"/>\n");
     }
 
     protected void writeErrorHtmlHead(Request request, Writer writer, int code, String message) throws IOException

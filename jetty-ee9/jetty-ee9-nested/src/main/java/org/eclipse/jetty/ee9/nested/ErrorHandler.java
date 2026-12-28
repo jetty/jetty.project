@@ -368,6 +368,7 @@ public class ErrorHandler extends AbstractHandler
             writer.write(charset.name());
             writer.write("\"/>\n");
         }
+        writer.write("<meta name=\"color-scheme\" content=\"light dark\"/>\n");
         writer.write("<title>Error ");
         String status = Integer.toString(code);
         writer.write(status);
