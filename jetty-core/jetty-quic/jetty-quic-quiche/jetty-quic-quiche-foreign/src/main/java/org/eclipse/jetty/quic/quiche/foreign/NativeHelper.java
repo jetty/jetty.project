@@ -28,6 +28,7 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 
 import org.eclipse.jetty.util.IO;
 
@@ -86,7 +87,6 @@ public class NativeHelper
             String libName = prefix + "/" + System.mapLibraryName("quiche");
             Path lib = extractFromResourcePath(libName, NativeHelper.class.getClassLoader());
             System.load(lib.toAbsolutePath().toString());
-            lib.toFile().deleteOnExit();
         }
         catch (Throwable x)
         {
@@ -94,13 +94,18 @@ public class NativeHelper
         }
     }
 
-    private static Path extractFromResourcePath(String libName, ClassLoader classLoader) throws IOException
+    static Path extractFromResourcePath(String libName, ClassLoader classLoader) throws IOException
     {
-        long pid = ProcessHandle.current().pid();
-        Path target = Path.of(System.getProperty("java.io.tmpdir")).resolve("jetty-" + pid).resolve(libName);
-        Files.createDirectories(target.getParent());
+        // The temporary directory is typically shared with other users, so extract the library into
+        // a new directory with an unpredictable name that, where the file system supports it, only
+        // the current user can access: nobody else can create it beforehand or replace the library.
+        Path directory = Files.createTempDirectory("jetty-quiche-");
+        directory.toFile().deleteOnExit();
+        Path target = directory.resolve(Path.of(libName).getFileName());
+        // Files are deleted on exit in the reverse order, so the library goes before its directory.
+        target.toFile().deleteOnExit();
         try (InputStream is = classLoader.getResourceAsStream(libName);
-             OutputStream os = Files.newOutputStream(target))
+             OutputStream os = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))
         {
             IO.copy(is, os);
         }
