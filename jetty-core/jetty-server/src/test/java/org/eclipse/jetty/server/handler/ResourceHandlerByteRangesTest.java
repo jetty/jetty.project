@@ -17,7 +17,9 @@ import java.net.InetSocketAddress;
 import java.nio.channels.SocketChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 
+import org.eclipse.jetty.http.HttpField;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpHeaderValue;
 import org.eclipse.jetty.http.HttpMethod;
@@ -46,6 +48,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -53,6 +56,7 @@ import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 public class ResourceHandlerByteRangesTest
 {
@@ -91,6 +95,80 @@ public class ResourceHandlerByteRangesTest
         server.stop();
         server.setHandler(handler);
         server.start();
+    }
+
+    private HttpTester.Response getRange(String ifRange) throws Exception
+    {
+        try (SocketChannel socket = SocketChannel.open(new InetSocketAddress("localhost", connector.getLocalPort())))
+        {
+            socket.write(BufferUtil.toBuffer("""
+                GET /range.txt HTTP/1.1\r
+                Host: local\r
+                Range: bytes=10-\r
+                If-Range: %s\r
+                Connection: close\r
+                \r
+                """.formatted(ifRange)));
+
+            HttpTester.Response response = HttpTester.parseResponse(HttpTester.from(socket));
+            assertNotNull(response);
+            return response;
+        }
+    }
+
+    @Test
+    public void testIfRangeWithLastModified() throws Exception
+    {
+        Path rangeFile = MavenTestingUtils.getTargetTestingPath(ResourceHandlerByteRangesTest.class.getSimpleName()).resolve("range.txt");
+        Files.setLastModifiedTime(rangeFile, FileTime.fromMillis(1559820153123L));
+
+        HttpTester.Response response = getRange("Thu, 06 Jun 2019 11:22:33 GMT");
+        assertEquals(HttpStatus.PARTIAL_CONTENT_206, response.getStatus());
+        assertEquals("Thu, 06 Jun 2019 11:22:33 GMT", response.get(HttpHeader.LAST_MODIFIED));
+        assertEquals(rangeChars.substring(10), response.getContent());
+
+        // The client has an older version, so it must get the whole content.
+        response = getRange("Thu, 06 Jun 2019 11:22:23 GMT");
+        assertEquals(HttpStatus.OK_200, response.getStatus());
+        assertNull(response.get(HttpHeader.CONTENT_RANGE));
+        assertEquals(rangeChars, response.getContent());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '\'', textBlock = """
+        "tag"   | "tag"   | 206
+        "tag"   | "other" | 200
+        "tag"   | W/"tag" | 200
+        W/"tag" | W/"tag" | 200
+        W/"tag" | "tag"   | 200
+        "tag"   | tag     | 200
+        """)
+    public void testIfRangeWithETag(String etag, String ifRange, int expectedStatus) throws Exception
+    {
+        ResourceHandler handler = new ResourceHandler()
+        {
+            final Resource memResource = ResourceFactory.of(this).newMemoryResource(getClass().getResource("/simple/big.txt"));
+
+            @Override
+            protected HttpContent.Factory newHttpContentFactory(ByteBufferPool.Sized byteBufferPool)
+            {
+                return path -> new ResourceHttpContent(memResource, "text/plain", byteBufferPool)
+                {
+                    @Override
+                    public HttpField getETag()
+                    {
+                        return new HttpField(HttpHeader.ETAG, etag);
+                    }
+                };
+            }
+        };
+        handler.setEtags(true);
+        changeHandler(handler);
+
+        HttpTester.Response response = getRange(ifRange);
+        assertEquals(expectedStatus, response.getStatus());
+        assertEquals(etag, response.get(HttpHeader.ETAG));
+        assertEquals(expectedStatus == HttpStatus.PARTIAL_CONTENT_206, response.contains(HttpHeader.CONTENT_RANGE));
     }
 
     @Test
