@@ -51,6 +51,7 @@ import org.eclipse.jetty.server.Handler;
 import org.eclipse.jetty.server.HttpCookieUtils;
 import org.eclipse.jetty.server.LocalConnector;
 import org.eclipse.jetty.server.Request;
+import org.eclipse.jetty.server.Response;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.server.Session;
@@ -243,6 +244,65 @@ public class SessionHandlerTest
             assertFalse(sch.getSessionHandler().getSessionCache().contains(id));
             assertFalse(sch.getSessionHandler().getSessionCache().getSessionDataStore().exists(id));
             assertTrue(listener._destroyCalled);
+        }
+        finally
+        {
+            server.stop();
+        }
+    }
+
+    /**
+     * Test that getSession does not throw if the session is invalidated
+     * after the request has resolved it.
+     */
+    @Test
+    public void testGetSessionInvalidatedAfterResolve() throws Exception
+    {
+        Server server = new Server();
+        LocalConnector connector = new LocalConnector(server);
+        server.addConnector(connector);
+        server.addBean(new NullSessionDataStoreFactory());
+
+        ServletContextHandler sch = new ServletContextHandler(ServletContextHandler.SESSIONS);
+        sch.addServlet(new HttpServlet()
+        {
+            @Override
+            protected void doGet(HttpServletRequest request, HttpServletResponse response)
+            {
+                request.getSession(true);
+            }
+        }, "/*");
+
+        // Invalidate the session after the request has resolved it, and before getSession reads it
+        sch.insertHandler(new Handler.Wrapper()
+        {
+            @Override
+            public boolean handle(Request request, Response response, Callback callback) throws Exception
+            {
+                return super.handle(new Request.Wrapper(request)
+                {
+                    @Override
+                    public Session getSession(boolean create)
+                    {
+                        Session session = getWrapped().getSession(create);
+                        if (session != null)
+                            session.invalidate();
+                        return session;
+                    }
+                }, response, callback);
+            }
+        });
+        server.setHandler(sch);
+        server.start();
+
+        try
+        {
+            HttpTester.Response response = HttpTester.parseResponse(connector.getResponse("""
+                GET / HTTP/1.1
+                Host: localhost
+
+                """));
+            assertEquals(HttpServletResponse.SC_OK, response.getStatus());
         }
         finally
         {
