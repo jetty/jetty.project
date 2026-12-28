@@ -30,6 +30,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -393,7 +394,7 @@ public class CrossOriginHandlerTest
             OPTIONS / HTTP/1.1\r
             Host: localhost\r
             Connection: close\r
-            Access-Control-Request-Headers: X-Foo-Bar\r
+            Access-Control-Request-Headers: X-Foo-Bar, X-Baz\r
             Access-Control-Request-Method: GET\r
             Origin: http://localhost\r
             \r
@@ -403,8 +404,62 @@ public class CrossOriginHandlerTest
         assertThat(response.getStatus(), is(HttpStatus.OK_200));
         assertFalse(response.contains(ApplicationHandler.APPLICATION_HEADER));
         assertTrue(response.contains(HttpHeader.ACCESS_CONTROL_ALLOW_ORIGIN));
-        assertTrue(response.contains(HttpHeader.ACCESS_CONTROL_ALLOW_HEADERS));
-        assertTrue(response.contains(HttpHeader.ACCESS_CONTROL_ALLOW_CREDENTIALS));
+        assertThat(response.get(HttpHeader.ACCESS_CONTROL_ALLOW_CREDENTIALS), is("true"));
+        assertThat(response.get(HttpHeader.ACCESS_CONTROL_ALLOW_HEADERS), is("X-Foo-Bar, X-Baz"));
+        assertThat(response.getCSV(HttpHeader.VARY, false), contains(HttpHeader.ORIGIN.asString(), HttpHeader.ACCESS_CONTROL_REQUEST_HEADERS.asString()));
+    }
+
+    @Test
+    public void testPreflightWithWildcardHeadersWithoutRequestedHeaders() throws Exception
+    {
+        CrossOriginHandler crossOriginHandler = new CrossOriginHandler();
+        crossOriginHandler.setAllowedOriginPatterns(Set.of("*"));
+        crossOriginHandler.setAllowCredentials(true);
+        crossOriginHandler.setAllowedHeaders(Set.of("*"));
+        start(crossOriginHandler);
+
+        String request = """
+            OPTIONS / HTTP/1.1\r
+            Host: localhost\r
+            Connection: close\r
+            Access-Control-Request-Method: GET\r
+            Origin: http://localhost\r
+            \r
+            """;
+        HttpTester.Response response = HttpTester.parseResponse(connector.getResponse(request));
+
+        assertThat(response.getStatus(), is(HttpStatus.OK_200));
+        assertTrue(response.contains(HttpHeader.ACCESS_CONTROL_ALLOW_ORIGIN));
+        assertFalse(response.contains(HttpHeader.ACCESS_CONTROL_ALLOW_HEADERS));
+        assertThat(response.getCSV(HttpHeader.VARY, false), contains(HttpHeader.ORIGIN.asString(), HttpHeader.ACCESS_CONTROL_REQUEST_HEADERS.asString()));
+    }
+
+    @Test
+    public void testPreflightAfterRestartWithoutWildcardHeaders() throws Exception
+    {
+        CrossOriginHandler crossOriginHandler = new CrossOriginHandler();
+        crossOriginHandler.setAllowedOriginPatterns(Set.of("*"));
+        crossOriginHandler.setAllowedHeaders(Set.of("*"));
+        start(crossOriginHandler);
+
+        crossOriginHandler.stop();
+        crossOriginHandler.setAllowedHeaders(Set.of("X-Foo-Bar"));
+        crossOriginHandler.start();
+
+        String request = """
+            OPTIONS / HTTP/1.1\r
+            Host: localhost\r
+            Connection: close\r
+            Access-Control-Request-Headers: X-Baz\r
+            Access-Control-Request-Method: GET\r
+            Origin: http://localhost\r
+            \r
+            """;
+        HttpTester.Response response = HttpTester.parseResponse(connector.getResponse(request));
+
+        assertThat(response.getStatus(), is(HttpStatus.OK_200));
+        assertThat(response.get(HttpHeader.ACCESS_CONTROL_ALLOW_HEADERS), is("X-Foo-Bar"));
+        assertThat(response.get(HttpHeader.VARY), is(HttpHeader.ORIGIN.asString()));
     }
 
     @Test
