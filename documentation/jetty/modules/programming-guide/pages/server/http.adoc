@@ -1194,7 +1194,7 @@ Server
 [[handler-use-min-data-rate]]
 === MinimumDataRateHandler
 
-`MinimumDataRateHandler` is a subclass of `StatisticsHandler` that enforces a minimum request content read rate and a minimum response content write rate based of the figures that it collects:
+`MinimumDataRateHandler` is a subclass of `StatisticsHandler` that enforces a minimum per-request content read rate and a minimum per-response content write rate:
 
 [,java,indent=0]
 ----
