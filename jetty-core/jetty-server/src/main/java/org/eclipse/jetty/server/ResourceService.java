@@ -206,6 +206,10 @@ public class ResourceService extends ContainerLifeCycle
             else if (isImplicitlyGzippedContent(pathInContext))
                 response.getHeaders().put(HttpHeader.CONTENT_ENCODING, "gzip");
 
+            // Ignore the ranges if the client has a different version of the content.
+            if (!reqRanges.isEmpty() && !matchesIfRange(request, content))
+                reqRanges = List.of();
+
             // Send the data
             sendData(request, response, callback, content, reqRanges);
         }
@@ -435,6 +439,20 @@ public class ResourceService extends ContainerLifeCycle
         }
 
         return false;
+    }
+
+    private boolean matchesIfRange(Request request, HttpContent content)
+    {
+        String ifRange = request.getHeaders().get(HttpHeader.IF_RANGE);
+        if (ifRange == null)
+            return true;
+
+        // Per https://www.rfc-editor.org/rfc/rfc9110#section-13.1.5
+        // the match must be exact, and a weak ETag never matches.
+        if (ifRange.startsWith("W/"))
+            return false;
+        HttpField validator = ifRange.startsWith("\"") ? content.getETag() : content.getLastModified();
+        return validator != null && ifRange.equals(validator.getValue());
     }
 
     /**
