@@ -47,6 +47,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -1445,5 +1446,79 @@ public class GoAwayTest extends AbstractClientServerTest
         SessionContainer container = connector.getBean(SessionContainer.class);
         assertNotNull(container);
         await().atMost(5, TimeUnit.SECONDS).until(container::isEmpty);
+    }
+
+    @ParameterizedTest
+    @MethodSource("transports")
+    public void testServerSessionShutdownThenConnectionLost(TransportType transportType) throws Exception
+    {
+        AtomicReference<HTTP3Session> serverSessionRef = new AtomicReference<>();
+        CountDownLatch serverRequestLatch = new CountDownLatch(1);
+        start(transportType, new Session.Server.Listener()
+        {
+            @Override
+            public Stream.Server.Listener onRequest(Session.Server session, HeadersFrame frame)
+            {
+                // Do not respond, so that the stream is
+                // pending when the connection is lost.
+                serverSessionRef.set((HTTP3Session)session);
+                serverRequestLatch.countDown();
+                return new Stream.Server.Listener() {};
+            }
+        });
+
+        HTTP3SessionClient clientSession = (HTTP3SessionClient)newSession(new Session.Client.Listener() {});
+        clientSession.newRequest(new HeadersFrame(newRequest("/"), true), new Stream.Client.Listener() {}, Promise.Invocable.noop());
+        assertTrue(serverRequestLatch.await(5, TimeUnit.SECONDS));
+
+        CompletableFuture<Session> shutdown = serverSessionRef.get().shutdown();
+        assertFalse(shutdown.isDone());
+
+        // Drop the connection without sending a GOAWAY.
+        ConnectionCloseFrame disconnect = new ConnectionCloseFrame(ErrorCode.NO_ERROR.code(), "disconnect");
+        clientSession.getProtocolSession().getSession().disconnect(disconnect, null, Promise.Invocable.noop());
+
+        assertDoesNotThrow(() -> shutdown.get(5, TimeUnit.SECONDS));
+    }
+
+    @ParameterizedTest
+    @MethodSource("transports")
+    public void testConnectionLostThenServerSessionShutdown(TransportType transportType) throws Exception
+    {
+        AtomicReference<HTTP3Session> serverSessionRef = new AtomicReference<>();
+        CountDownLatch serverRequestLatch = new CountDownLatch(1);
+        CountDownLatch serverDisconnectLatch = new CountDownLatch(1);
+        start(transportType, new Session.Server.Listener()
+        {
+            @Override
+            public Stream.Server.Listener onRequest(Session.Server session, HeadersFrame frame)
+            {
+                // Do not respond, so that the stream is
+                // pending when the connection is lost.
+                serverSessionRef.set((HTTP3Session)session);
+                serverRequestLatch.countDown();
+                return new Stream.Server.Listener() {};
+            }
+
+            @Override
+            public void onDisconnect(Session session, long error, String reason)
+            {
+                serverDisconnectLatch.countDown();
+            }
+        });
+
+        HTTP3SessionClient clientSession = (HTTP3SessionClient)newSession(new Session.Client.Listener() {});
+        clientSession.newRequest(new HeadersFrame(newRequest("/"), true), new Stream.Client.Listener() {}, Promise.Invocable.noop());
+        assertTrue(serverRequestLatch.await(5, TimeUnit.SECONDS));
+
+        // Drop the connection without sending a GOAWAY.
+        ConnectionCloseFrame disconnect = new ConnectionCloseFrame(ErrorCode.NO_ERROR.code(), "disconnect");
+        clientSession.getProtocolSession().getSession().disconnect(disconnect, null, Promise.Invocable.noop());
+        assertTrue(serverDisconnectLatch.await(5, TimeUnit.SECONDS));
+
+        // Simulate a race condition where session.shutdown()
+        // is called after the session is closed.
+        CompletableFuture<Session> shutdown = serverSessionRef.get().shutdown();
+        assertDoesNotThrow(() -> shutdown.get(5, TimeUnit.SECONDS));
     }
 }
