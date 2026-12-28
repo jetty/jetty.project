@@ -66,7 +66,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.slf4j.LoggerFactory;
 
 import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -707,6 +706,53 @@ public class ConstraintTest
         uncoveredPaths = _security.getPathsWithUncoveredHttpMethods();
         assertNotNull(uncoveredPaths);
         assertEquals(0, uncoveredPaths.size());
+    }
+
+    @Test
+    public void testMethodNamesWithDots() throws Exception
+    {
+        // The dot is a valid HTTP method token character,
+        // so it must not be confused with an internal separator.
+        Constraint.Builder omissionConstraint = new Constraint.Builder();
+        omissionConstraint.authorization(Constraint.Authorization.FORBIDDEN);
+        omissionConstraint.name("omission");
+        ConstraintMapping omissionMapping = new ConstraintMapping();
+        omissionMapping.setPathSpec("/omit/*");
+        omissionMapping.setMethodOmissions(new String[]{"FOO.BAR"});
+        omissionMapping.setConstraint(omissionConstraint.build());
+
+        Constraint.Builder methodConstraint = new Constraint.Builder();
+        methodConstraint.authorization(Constraint.Authorization.FORBIDDEN);
+        methodConstraint.name("method");
+        ConstraintMapping methodMapping = new ConstraintMapping();
+        methodMapping.setPathSpec("/method/*");
+        methodMapping.setMethod("GET.omission");
+        methodMapping.setConstraint(methodConstraint.build());
+
+        _security.setConstraintMappings(List.of(omissionMapping, methodMapping));
+        _security.setAuthenticator(new BasicAuthenticator());
+        _server.start();
+
+        // FOO.BAR is omitted, so it is not constrained.
+        HttpTester.Response response = HttpTester.parseResponse(_connector.getResponse("FOO.BAR /ctx/omit/info HTTP/1.0\r\n\r\n"));
+        assertEquals(HttpStatus.OK_200, response.getStatus());
+        // FOO and BAR are not omitted, so they are constrained.
+        response = HttpTester.parseResponse(_connector.getResponse("FOO /ctx/omit/info HTTP/1.0\r\n\r\n"));
+        assertEquals(HttpStatus.FORBIDDEN_403, response.getStatus());
+        response = HttpTester.parseResponse(_connector.getResponse("BAR /ctx/omit/info HTTP/1.0\r\n\r\n"));
+        assertEquals(HttpStatus.FORBIDDEN_403, response.getStatus());
+
+        // GET.omission is a method name, not a method omission.
+        response = HttpTester.parseResponse(_connector.getResponse("GET.omission /ctx/method/info HTTP/1.0\r\n\r\n"));
+        assertEquals(HttpStatus.FORBIDDEN_403, response.getStatus());
+        response = HttpTester.parseResponse(_connector.getResponse("POST /ctx/method/info HTTP/1.0\r\n\r\n"));
+        assertEquals(HttpStatus.OK_200, response.getStatus());
+        response = HttpTester.parseResponse(_connector.getResponse("GET /ctx/method/info HTTP/1.0\r\n\r\n"));
+        assertEquals(HttpStatus.OK_200, response.getStatus());
+
+        // Only the explicitly omitted FOO.BAR method is uncovered on /omit/*,
+        // and /method/* has only a method without omissions.
+        assertThat(_security.getPathsWithUncoveredHttpMethods(), containsInAnyOrder("/omit/*", "/method/*"));
     }
 
     public static Stream<Arguments> basicScenarios()
@@ -2109,7 +2155,10 @@ public class ConstraintTest
         "*",
         "  ",
         "\t",
-        "bogus name"
+        "bogus name",
+        ",",
+        "GET,POST",
+        "GET,omission"
     })
     public void testSetInvalidHttpMethod(String name)
     {
@@ -2122,7 +2171,10 @@ public class ConstraintTest
         "*",
         "  ",
         "\t",
-        "bogus name"
+        "bogus name",
+        ",",
+        "GET,POST",
+        "GET,omission"
     })
     public void testSetInvalidHttpMethodOmission(String name)
     {
