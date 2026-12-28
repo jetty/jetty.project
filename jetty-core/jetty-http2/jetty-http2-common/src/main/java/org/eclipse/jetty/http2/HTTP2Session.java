@@ -2465,11 +2465,14 @@ public abstract class HTTP2Session extends AbstractLifeCycle implements Session,
             Throwable cause;
             try (AutoLock ignored = lock.lock())
             {
+                // The session may still be CLOSING, so always set the shutdown callback
+                // to ensure that calls to shutdown() from now on return a completed one.
+                if (shutdownCallback == null)
+                    shutdownCallback = new Callback.Completable();
                 completable = shutdownCallback;
                 cause = failure;
             }
-            if (completable != null)
-                completable.complete(null);
+            completable.complete(null);
 
             HTTP2Session.this.terminate(Objects.requireNonNullElseGet(cause, ClosedChannelException::new));
             notifyClose(HTTP2Session.this, frame, callback);
