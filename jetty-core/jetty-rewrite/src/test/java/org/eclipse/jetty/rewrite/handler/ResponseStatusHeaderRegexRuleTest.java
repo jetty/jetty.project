@@ -19,10 +19,13 @@ import org.eclipse.jetty.server.Request;
 import org.eclipse.jetty.server.Response;
 import org.eclipse.jetty.util.Callback;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 public class ResponseStatusHeaderRegexRuleTest extends AbstractRuleTest
 {
@@ -38,6 +41,14 @@ public class ResponseStatusHeaderRegexRuleTest extends AbstractRuleTest
                 return true;
             }
         });
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {-1, 0, 99, 1000})
+    public void testInvalidCode(int code)
+    {
+        ResponseStatusHeaderRegexRule rule = new ResponseStatusHeaderRegexRule();
+        assertThrows(IllegalArgumentException.class, () -> rule.setCode(code));
     }
 
     @Test

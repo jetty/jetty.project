@@ -20,10 +20,13 @@ import org.eclipse.jetty.server.Request;
 import org.eclipse.jetty.server.Response;
 import org.eclipse.jetty.util.Callback;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 public class ResponsePatternRuleTest extends AbstractRuleTest
 {
@@ -73,5 +76,14 @@ public class ResponsePatternRuleTest extends AbstractRuleTest
         HttpTester.Response response = HttpTester.parseResponse(_connector.getResponse(request));
         assertEquals(rule.getCode(), response.getStatus());
         assertThat(response.getContent(), containsString(rule.getMessage()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {-1, 0, 99, 1000})
+    public void testInvalidCode(int code)
+    {
+        ResponsePatternRule rule = new ResponsePatternRule();
+        assertThrows(IllegalArgumentException.class, () -> rule.setCode(code));
+        assertThrows(IllegalArgumentException.class, () -> new ResponsePatternRule("/test", code, null));
     }
 }

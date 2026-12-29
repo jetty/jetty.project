@@ -20,6 +20,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.ListIterator;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -44,6 +45,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsInAnyOrder;
@@ -54,6 +56,7 @@ import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -232,6 +235,47 @@ public class ResponseTest
                 """;
         HttpTester.Response response = HttpTester.parseResponse(connector.getResponse(request));
         assertEquals(HttpStatus.OK_200, response.getStatus());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 99, 1000})
+    public void testWriteErrorWithInvalidStatus(int status) throws Exception
+    {
+        CompletableFuture<Void> callbackResult = new CompletableFuture<>();
+        server.setHandler(new Handler.Abstract()
+        {
+            @Override
+            public boolean handle(Request request, Response response, Callback callback)
+            {
+                // Observe the callback outcome: writeError must map the out-of-range status
+                // to 500 and succeed the callback, rather than throw from setStatus and fail it.
+                Callback wrapped = Callback.from(
+                    () ->
+                    {
+                        callbackResult.complete(null);
+                        callback.succeeded();
+                    },
+                    failure ->
+                    {
+                        callbackResult.completeExceptionally(failure);
+                        callback.failed(failure);
+                    });
+                Response.writeError(request, response, wrapped, status, "message");
+                return true;
+            }
+        });
+        server.start();
+
+        String request = """
+                GET /path HTTP/1.0\r
+                Host: hostname\r
+                \r
+                """;
+        HttpTester.Response response = HttpTester.parseResponse(connector.getResponse(request));
+        // writeError maps the out-of-range status to 500 and succeeds the callback; the base
+        // behaviour threw from setStatus, which never completed this callback and failed the request.
+        assertDoesNotThrow(() -> callbackResult.get(5, TimeUnit.SECONDS));
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR_500, response.getStatus());
     }
 
     @Test
