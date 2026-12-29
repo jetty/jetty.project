@@ -42,6 +42,7 @@ import org.eclipse.jetty.http.PreEncodedHttpField;
 import org.eclipse.jetty.io.ByteBufferPool;
 import org.eclipse.jetty.io.Content;
 import org.eclipse.jetty.io.RetainableByteBuffer;
+import org.eclipse.jetty.util.BufferUtil;
 
 /**
  * Compression for Zstandard.
@@ -270,6 +271,8 @@ public class ZstandardCompression extends Compression
             RetainableByteBuffer.Mutable retainableByteBuffer = byteBufferPool.acquire(capacity, direct);
             ByteBuffer byteBuffer = retainableByteBuffer.getByteBuffer();
             buffers.put(byteBuffer, retainableByteBuffer);
+            // Pooled buffers come back empty, but zstd-jni only uses the space between position and limit.
+            BufferUtil.clearToFill(byteBuffer);
             return byteBuffer;
         }
 

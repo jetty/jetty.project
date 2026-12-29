@@ -14,6 +14,7 @@
 package org.eclipse.jetty.compression.zstandard;
 
 import java.io.ByteArrayOutputStream;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -134,6 +135,21 @@ public class ZstandardEncoderSinkTest extends AbstractZstdTest
         String decompressed = new String(decompress(compressed), StandardCharsets.UTF_8);
         String expected = Files.readString(uncompressed, StandardCharsets.UTF_8);
         assertEquals(expected, decompressed);
+    }
+
+    @Test
+    public void testEncoderOutputStream() throws Exception
+    {
+        startZstd();
+        byte[] bytes = "Hello Jetty! ".repeat(50_000).getBytes(StandardCharsets.UTF_8);
+
+        ByteArrayOutputStream compressed = new ByteArrayOutputStream();
+        try (OutputStream output = zstd.newEncoderOutputStream(compressed))
+        {
+            output.write(bytes);
+        }
+
+        assertArrayEquals(bytes, decompress(compressed.toByteArray()));
     }
 
     @Test
