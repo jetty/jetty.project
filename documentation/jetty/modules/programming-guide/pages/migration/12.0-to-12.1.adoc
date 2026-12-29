@@ -44,7 +44,7 @@ For example, the MongoDB and Hazelcast session store jars that in Jetty 12.0.x w
 [IMPORTANT]
 ====
 When upgrading an existing `$JETTY_BASE` that was created with an earlier version, the jars previously downloaded by these modules may still reside in their old locations, while the module now expects them under the new location.
-Because a missing `[lib]` file is silently skipped at startup, an affected module may start without its jars and only fail later at runtime.
+Because each affected module also declares these jars in its `[files]` section, start.jar detects the missing file at the new location on startup, logs a `Missing Required File` error, and refuses to start until the jars are present.
 
 After upgrading, re-run `--create-files` to download the relocated jars into their new locations:
 
