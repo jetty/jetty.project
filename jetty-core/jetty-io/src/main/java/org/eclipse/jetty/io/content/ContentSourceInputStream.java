@@ -16,6 +16,7 @@ package org.eclipse.jetty.io.content;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.util.Objects;
 
 import org.eclipse.jetty.io.Content;
 import org.eclipse.jetty.util.Blocker;
@@ -52,6 +53,12 @@ public class ContentSourceInputStream extends InputStream
     @Override
     public int read(byte[] b, int off, int len) throws IOException
     {
+        Objects.checkFromIndexSize(off, len, b.length);
+        // As InputStream specifies: no bytes are read, so this
+        // neither waits for content nor reads the next chunk.
+        if (len == 0)
+            return 0;
+
         while (true)
         {
             if (chunk != null)
