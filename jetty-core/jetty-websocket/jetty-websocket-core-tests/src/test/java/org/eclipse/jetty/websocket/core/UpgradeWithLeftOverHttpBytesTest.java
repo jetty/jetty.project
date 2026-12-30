@@ -22,6 +22,7 @@ import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Scanner;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
@@ -31,6 +32,7 @@ import org.eclipse.jetty.client.Request;
 import org.eclipse.jetty.util.BufferUtil;
 import org.eclipse.jetty.util.Callback;
 import org.eclipse.jetty.util.StringUtil;
+import org.eclipse.jetty.websocket.core.client.CoreClientUpgradeRequest;
 import org.eclipse.jetty.websocket.core.client.WebSocketCoreClient;
 import org.eclipse.jetty.websocket.core.internal.Generator;
 import org.eclipse.jetty.websocket.core.util.WebSocketUtils;
@@ -127,6 +129,30 @@ public class UpgradeWithLeftOverHttpBytesTest extends WebSocketTester
         assertTrue(clientEndpoint.closeLatch.await(5, TimeUnit.SECONDS));
         assertThat(clientEndpoint.closeStatus.getCode(), is(CloseStatus.NORMAL));
         assertThat(clientEndpoint.closeStatus.getReason(), is("closed by test"));
+    }
+
+    @Test
+    public void testInternalExtensionParametersInResponseAreIgnored() throws Exception
+    {
+        // Initiate connection.
+        TestMessageHandler clientEndpoint = new TestMessageHandler();
+        CoreClientUpgradeRequest request = CoreClientUpgradeRequest.from(client, serverUri, clientEndpoint);
+        request.addExtensions("permessage-deflate");
+        CompletableFuture<CoreSession> connect = client.connect(request);
+        Socket serverSocket = server.accept();
+
+        // The invalid value would fail the upgrade if it was used.
+        String upgradeRequest = getRequestHeaders(serverSocket.getInputStream());
+        String upgradeResponse = "HTTP/1.1 101 Switching Protocols\n" +
+            "Upgrade: WebSocket\n" +
+            "Connection: Upgrade\n" +
+            "Sec-WebSocket-Accept: " + getAcceptKey(upgradeRequest) + "\n" +
+            "Sec-WebSocket-Extensions: permessage-deflate;@inflate_buffer_size=invalid\n" +
+            "\n";
+        serverSocket.getOutputStream().write(upgradeResponse.getBytes(StandardCharsets.ISO_8859_1));
+
+        connect.get(5, TimeUnit.SECONDS);
+        assertTrue(clientEndpoint.openLatch.await(5, TimeUnit.SECONDS));
     }
 
     @Test
