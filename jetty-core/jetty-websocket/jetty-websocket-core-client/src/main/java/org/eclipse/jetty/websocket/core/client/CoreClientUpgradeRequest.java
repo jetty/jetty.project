@@ -457,11 +457,6 @@ public abstract class CoreClientUpgradeRequest implements Response.CompleteListe
             {
                 if (config.getName().equalsIgnoreCase(requestedConfig.getName()))
                 {
-                    for (Map.Entry<String, String> entry : requestedConfig.getInternalParameters())
-                    {
-                        config.setParameter(entry.getKey(), entry.getValue());
-                    }
-
                     wasRequested = true;
                     break;
                 }
@@ -473,6 +468,26 @@ public abstract class CoreClientUpgradeRequest implements Response.CompleteListe
             if (numExtsWithSameName > 1)
                 throw new WebSocketException("Upgrade failed: Sec-WebSocket-Extensions contained more than one extension of the same name");
         }
+
+        // Use the parameters negotiated by the server, and the internal parameters from the request.
+        negotiatedWithInternal.replaceAll(requestedConfig ->
+        {
+            for (ExtensionConfig config : negotiatedExtensions)
+            {
+                if (config.getName().equals(requestedConfig.getName()))
+                {
+                    // Copy the config because the parsed one may be a shared instance.
+                    ExtensionConfig negotiatedConfig = new ExtensionConfig(config);
+                    negotiatedConfig.removeInternalParameters();
+                    for (Map.Entry<String, String> entry : requestedConfig.getInternalParameters())
+                    {
+                        negotiatedConfig.setParameter(entry.getKey(), entry.getValue());
+                    }
+                    return negotiatedConfig;
+                }
+            }
+            return requestedConfig;
+        });
 
         // Negotiate the extension stack
         ExtensionStack extensionStack = new ExtensionStack(wsClient.getWebSocketComponents(), Behavior.CLIENT);

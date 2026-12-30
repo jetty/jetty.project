@@ -28,6 +28,8 @@ import org.eclipse.jetty.util.TypeUtil;
 import org.eclipse.jetty.util.compression.DeflaterPool;
 import org.eclipse.jetty.util.compression.InflaterPool;
 import org.eclipse.jetty.websocket.core.AbstractExtension;
+import org.eclipse.jetty.websocket.core.Behavior;
+import org.eclipse.jetty.websocket.core.CoreSession;
 import org.eclipse.jetty.websocket.core.ExtensionConfig;
 import org.eclipse.jetty.websocket.core.Frame;
 import org.eclipse.jetty.websocket.core.OpCode;
@@ -118,13 +120,11 @@ public class PerMessageDeflateExtension extends AbstractExtension implements Dem
                 case "client_no_context_takeover":
                 {
                     paramsNegotiated.put("client_no_context_takeover", null);
-                    incomingContextTakeover = false;
                     break;
                 }
                 case "server_no_context_takeover":
                 {
                     paramsNegotiated.put("server_no_context_takeover", null);
-                    outgoingContextTakeover = false;
                     break;
                 }
                 case "@deflate_buffer_size":
@@ -145,10 +145,21 @@ public class PerMessageDeflateExtension extends AbstractExtension implements Dem
         }
 
         configNegotiated = new ExtensionConfig(config.getName(), paramsNegotiated);
-        if (LOG.isDebugEnabled())
-            LOG.debug("config: outgoingContextTakover={}, incomingContextTakeover={} : {}", outgoingContextTakeover, incomingContextTakeover, this);
-
         super.init(configNegotiated, components);
+    }
+
+    @Override
+    public void setCoreSession(CoreSession coreSession)
+    {
+        super.setCoreSession(coreSession);
+
+        boolean clientContextTakeover = !configNegotiated.getParameterKeys().contains("client_no_context_takeover");
+        boolean serverContextTakeover = !configNegotiated.getParameterKeys().contains("server_no_context_takeover");
+        boolean client = coreSession.getBehavior() == Behavior.CLIENT;
+        outgoingContextTakeover = client ? clientContextTakeover : serverContextTakeover;
+        incomingContextTakeover = client ? serverContextTakeover : clientContextTakeover;
+        if (LOG.isDebugEnabled())
+            LOG.debug("config: outgoingContextTakeover={}, incomingContextTakeover={} : {}", outgoingContextTakeover, incomingContextTakeover, this);
     }
 
     @Override

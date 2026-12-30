@@ -98,6 +98,10 @@ public class WebSocketNegotiationTest extends WebSocketTester
                         response.setExtensions(List.of(ExtensionConfig.parse("permessage-deflate;server_no_context_takeover")));
                         break;
 
+                    case "testContextTakeoverParameters":
+                        response.setExtensions(List.of(new ExtensionConfig(request.getHeaders().get("X-Negotiate"))));
+                        break;
+
                     case "testNotAcceptingExtensions":
                         response.setExtensions(Collections.emptyList());
                         break;
@@ -194,6 +198,64 @@ public class WebSocketNegotiationTest extends WebSocketTester
         assertNull(clientHandler.getError());
 
         assertThat(extensionHeader.get(5, TimeUnit.SECONDS), is("permessage-deflate;server_no_context_takeover"));
+    }
+
+    public static Stream<Arguments> contextTakeoverParameters()
+    {
+        return Stream.of(
+            // The server may add parameters that the client did not offer.
+            Arguments.of("permessage-deflate", "permessage-deflate;client_no_context_takeover"),
+            Arguments.of("permessage-deflate", "permessage-deflate;server_no_context_takeover"),
+            Arguments.of("permessage-deflate", "permessage-deflate;client_no_context_takeover;server_no_context_takeover"),
+            Arguments.of("permessage-deflate;client_no_context_takeover", "permessage-deflate;client_no_context_takeover"),
+            Arguments.of("permessage-deflate;server_no_context_takeover", "permessage-deflate;server_no_context_takeover"),
+            // The server may ignore the hint that the client does not use context takeover.
+            Arguments.of("permessage-deflate;client_no_context_takeover", "permessage-deflate")
+        );
+    }
+
+    @ParameterizedTest
+    @MethodSource("contextTakeoverParameters")
+    public void testContextTakeoverParameters(String offered, String negotiated) throws Exception
+    {
+        TestMessageHandler clientHandler = new TestMessageHandler();
+
+        CoreClientUpgradeRequest upgradeRequest = CoreClientUpgradeRequest.from(client, server.getUri(), clientHandler);
+        upgradeRequest.setSubProtocols("testContextTakeoverParameters");
+        upgradeRequest.addExtensions(offered);
+        upgradeRequest.headers(headers -> headers.put("X-Negotiate", negotiated));
+
+        CoreSession session = client.connect(upgradeRequest).get(5, TimeUnit.SECONDS);
+        List<ExtensionConfig> extensions = session.getNegotiatedExtensions();
+        assertThat(extensions.size(), is(1));
+        assertThat(extensions.get(0).getParameterKeys(), is(new ExtensionConfig(negotiated).getParameterKeys()));
+
+        // Similar messages, so that they refer to the previous ones if the compression context is kept.
+        for (int i = 0; i < 3; i++)
+        {
+            String message = "{\"type\":\"hello\",\"id\":" + i + "}";
+            clientHandler.sendText(message);
+            assertThat(clientHandler.textMessages.poll(5, TimeUnit.SECONDS), is(message));
+        }
+
+        session.close(Callback.NOOP);
+        assertTrue(clientHandler.closeLatch.await(5, TimeUnit.SECONDS));
+        assertNull(clientHandler.error);
+    }
+
+    @Test
+    public void testInternalParametersAreNotShared() throws Exception
+    {
+        TestFrameHandler clientHandler = new TestFrameHandler();
+
+        CoreClientUpgradeRequest upgradeRequest = CoreClientUpgradeRequest.from(client, server.getUri(), clientHandler);
+        upgradeRequest.setSubProtocols("test");
+        upgradeRequest.addExtensions("permessage-deflate;@deflate_buffer_size=64");
+        client.connect(upgradeRequest).get(5, TimeUnit.SECONDS);
+
+        clientHandler.sendClose();
+        assertTrue(clientHandler.closed.await(5, TimeUnit.SECONDS));
+        assertThat(ExtensionConfig.parse("permessage-deflate").getParameterizedName(), is("permessage-deflate"));
     }
 
     @Test
