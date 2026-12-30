@@ -302,14 +302,13 @@ public abstract class SslContextFactory extends ContainerLifeCycle implements Du
         SSLContext context = _setContext;
         KeyStore keyStore = _setKeyStore;
         KeyStore trustStore = _setTrustStore;
+        TrustManager[] trustManagers = null;
 
         if (context == null)
         {
             // Is this an empty factory?
             if (keyStore == null && _keyStoreResource == null && trustStore == null && _trustStoreResource == null)
             {
-                TrustManager[] trustManagers = null;
-
                 if (isTrustAll())
                 {
                     if (LOG.isDebugEnabled())
@@ -372,7 +371,7 @@ public abstract class SslContextFactory extends ContainerLifeCycle implements Du
 
                 // Instantiate key and trust managers
                 KeyManager[] keyManagers = getKeyManagers(keyStore);
-                TrustManager[] trustManagers = getTrustManagers(trustStore, crls);
+                trustManagers = getTrustManagers(trustStore, crls);
 
                 // Initialize context
                 context = getSSLContextInstance();
@@ -396,7 +395,7 @@ public abstract class SslContextFactory extends ContainerLifeCycle implements Du
         selectCipherSuites(enabled.getCipherSuites(), supported.getCipherSuites());
         selectProtocols(enabled.getProtocols(), supported.getProtocols());
 
-        _factory = new Factory(keyStore, trustStore, context);
+        _factory = new Factory(keyStore, trustStore, trustManagers, context);
         if (LOG.isDebugEnabled())
         {
             LOG.debug("Selected Protocols {} of {}", Arrays.asList(_selectedProtocols), Arrays.asList(supported.getProtocols()));
@@ -2185,6 +2184,54 @@ public abstract class SslContextFactory extends ContainerLifeCycle implements Du
         return 0;
     }
 
+    /**
+     * <p>Checks whether the certificate chain of the peer is trusted, using the same
+     * {@link TrustManager}s used by the {@link SSLContext}, and therefore the same
+     * {@link #setValidatePeerCerts(boolean) revocation configuration}.</p>
+     * <p>This method must only be used by TLS implementations that are not based on
+     * the {@link SSLContext}, for example those used by QUIC, after the TLS handshake.</p>
+     * <p>This method may block, for example to contact an OCSP responder.</p>
+     *
+     * @param chain the certificate chain of the peer
+     * @throws CertificateException if the certificate chain is not trusted
+     */
+    public void checkPeerCerts(X509Certificate[] chain) throws CertificateException
+    {
+        TrustManager[] trustManagers;
+        try (AutoLock l = _lock.lock())
+        {
+            if (_factory == null)
+                throw new IllegalStateException("SslContextFactory not started: " + this);
+            trustManagers = _factory._trustManagers;
+        }
+        if (trustManagers != null)
+        {
+            for (TrustManager trustManager : trustManagers)
+            {
+                if (trustManager instanceof X509TrustManager x509TrustManager)
+                {
+                    // The authentication type depends on the cipher suite only up to TLS 1.2.
+                    checkPeerCerts(x509TrustManager, chain, "UNKNOWN");
+                    return;
+                }
+            }
+        }
+        throw new CertificateException("No X509TrustManager for " + this);
+    }
+
+    /**
+     * <p>Checks whether the certificate chain of the peer is trusted.</p>
+     *
+     * @param trustManager the {@link X509TrustManager} that performs the check
+     * @param chain the certificate chain of the peer
+     * @param authType the authentication type
+     * @throws CertificateException if the certificate chain is not trusted
+     */
+    protected void checkPeerCerts(X509TrustManager trustManager, X509Certificate[] chain, String authType) throws CertificateException
+    {
+        throw new UnsupportedOperationException();
+    }
+
     public void validateCerts(X509Certificate[] certs) throws Exception
     {
         KeyStore trustStore = loadTrustStore(_trustStoreResource);
@@ -2208,12 +2255,14 @@ public abstract class SslContextFactory extends ContainerLifeCycle implements Du
     {
         private final KeyStore _keyStore;
         private final KeyStore _trustStore;
+        private final TrustManager[] _trustManagers;
         private final SSLContext _context;
 
-        private Factory(KeyStore keyStore, KeyStore trustStore, SSLContext context)
+        private Factory(KeyStore keyStore, KeyStore trustStore, TrustManager[] trustManagers, SSLContext context)
         {
             _keyStore = keyStore;
             _trustStore = trustStore;
+            _trustManagers = trustManagers;
             _context = context;
         }
     }
@@ -2277,6 +2326,12 @@ public abstract class SslContextFactory extends ContainerLifeCycle implements Du
             checkTrustAll();
             checkEndPointIdentificationAlgorithm();
             super.checkConfiguration();
+        }
+
+        @Override
+        protected void checkPeerCerts(X509TrustManager trustManager, X509Certificate[] chain, String authType) throws CertificateException
+        {
+            trustManager.checkServerTrusted(chain, authType);
         }
 
         @Override
@@ -2399,6 +2454,12 @@ public abstract class SslContextFactory extends ContainerLifeCycle implements Du
         public Server()
         {
             setEndpointIdentificationAlgorithm(null);
+        }
+
+        @Override
+        protected void checkPeerCerts(X509TrustManager trustManager, X509Certificate[] chain, String authType) throws CertificateException
+        {
+            trustManager.checkClientTrusted(chain, authType);
         }
 
         /**

@@ -111,7 +111,7 @@ public class AbstractClientServerTest
         ByteBufferPool byteBufferPool = new ArrayByteBufferPool.Tracking();
         server = new Server(serverThreads, null, byteBufferPool);
 
-        serverSslContextFactory = new SslContextFactory.Server();
+        serverSslContextFactory = newServerSslContextFactory();
         serverSslContextFactory.setKeyStorePath("src/test/resources/keystore.p12");
         serverSslContextFactory.setKeyStorePassword("storepwd");
 
@@ -129,6 +129,16 @@ public class AbstractClientServerTest
         server.addBean(mbeanContainer);
     }
 
+    protected SslContextFactory.Server newServerSslContextFactory()
+    {
+        return new SslContextFactory.Server();
+    }
+
+    protected SslContextFactory.Client newClientSslContextFactory()
+    {
+        return new SslContextFactory.Client(true);
+    }
+
     protected void startClient(TransportType transportType) throws Exception
     {
         prepareClient(transportType, true);
@@ -143,11 +153,11 @@ public class AbstractClientServerTest
         clientConnector.setExecutor(clientThreads);
         ByteBufferPool byteBufferPool = new ArrayByteBufferPool.Tracking();
         clientConnector.setByteBufferPool(byteBufferPool);
-        clientConnector.setSslContextFactory(new SslContextFactory.Client(true));
+        clientConnector.setSslContextFactory(newClientSslContextFactory());
 
         ClientQuicConfiguration clientQuicConfig = HTTP3ClientQuicConfiguration.configure(switch (transportType)
         {
-            case H3_QUICHE -> new QuicheClientQuicConfiguration();
+            case H3_QUICHE -> new QuicheClientQuicConfiguration(workDir.getPath());
         });
 
         http3Client = new HTTP3Client(clientQuicConfig, clientConnector);
