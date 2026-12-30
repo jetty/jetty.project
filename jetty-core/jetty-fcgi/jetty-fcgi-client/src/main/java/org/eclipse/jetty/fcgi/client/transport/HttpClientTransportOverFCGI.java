@@ -14,6 +14,7 @@
 package org.eclipse.jetty.fcgi.client.transport;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import org.eclipse.jetty.client.AbstractConnectorHttpClientTransport;
@@ -35,6 +36,7 @@ import org.eclipse.jetty.io.EndPoint;
 import org.eclipse.jetty.io.Transport;
 import org.eclipse.jetty.util.ProcessorUtils;
 import org.eclipse.jetty.util.Promise;
+import org.eclipse.jetty.util.StringUtil;
 import org.eclipse.jetty.util.annotation.ManagedAttribute;
 import org.eclipse.jetty.util.annotation.ManagedObject;
 import org.slf4j.Logger;
@@ -108,6 +110,18 @@ public class HttpClientTransportOverFCGI extends AbstractConnectorHttpClientTran
     protected org.eclipse.jetty.io.Connection newConnection(EndPoint endPoint, Destination destination, Promise<Connection> promise)
     {
         return new HttpConnectionOverFCGI(endPoint, destination, promise);
+    }
+
+    /**
+     * Maps an HTTP header that is forwarded as an HTTP_* FastCGI parameter.
+     *
+     * @param request the HTTP request
+     * @param name the HTTP header name
+     * @return the FastCGI parameter name, or null to omit the header
+     */
+    public String customizeHeaderName(Request request, String name)
+    {
+        return "HTTP_" + StringUtil.replace(name, '-', '_').toUpperCase(Locale.ENGLISH);
     }
 
     public void customize(Request request, HttpFields.Mutable fastCGIHeaders)

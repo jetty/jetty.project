@@ -16,7 +16,6 @@ package org.eclipse.jetty.fcgi.client.transport.internal;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.util.EnumSet;
-import java.util.Locale;
 
 import org.eclipse.jetty.client.HttpClient;
 import org.eclipse.jetty.client.Request;
@@ -32,7 +31,6 @@ import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.io.ByteBufferPool;
 import org.eclipse.jetty.util.Callback;
 import org.eclipse.jetty.util.Jetty;
-import org.eclipse.jetty.util.StringUtil;
 
 public class HttpSenderOverFCGI extends HttpSender
 {
@@ -84,19 +82,19 @@ public class HttpSenderOverFCGI extends HttpSender
         fcgiHeaders.put(FCGI.Headers.GATEWAY_INTERFACE, "CGI/1.1");
         fcgiHeaders.put(FCGI.Headers.SERVER_SOFTWARE, "Jetty/" + Jetty.VERSION);
 
-        // Translate remaining HTTP header into the HTTP_* format
+        HttpClient httpClient = getHttpChannel().getHttpDestination().getHttpClient();
+        HttpClientTransportOverFCGI transport = (HttpClientTransportOverFCGI)httpClient.getHttpClientTransport();
+
+        // Translate remaining HTTP headers into FastCGI parameters.
         for (HttpField field : headers)
         {
             if (toRemove.contains(field.getHeader()))
                 continue;
-            String name = field.getName();
-            String fcgiName = "HTTP_" + StringUtil.replace(name, '-', '_').toUpperCase(Locale.ENGLISH);
-            fcgiHeaders.add(fcgiName, field.getValue());
+            String fcgiName = transport.customizeHeaderName(request, field.getName());
+            if (fcgiName != null)
+                fcgiHeaders.add(fcgiName, field.getValue());
         }
 
-        // Give a chance to the transport implementation to customize the FastCGI headers
-        HttpClient httpClient = getHttpChannel().getHttpDestination().getHttpClient();
-        HttpClientTransportOverFCGI transport = (HttpClientTransportOverFCGI)httpClient.getHttpClientTransport();
         transport.customize(request, fcgiHeaders);
 
         ByteBufferPool.Accumulator accumulator = new ByteBufferPool.Accumulator();
