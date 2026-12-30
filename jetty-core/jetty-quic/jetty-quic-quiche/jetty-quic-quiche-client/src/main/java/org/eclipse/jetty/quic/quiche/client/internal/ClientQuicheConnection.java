@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import javax.net.ssl.SSLHandshakeException;
 
 import org.eclipse.jetty.io.ClientConnectionFactory;
 import org.eclipse.jetty.io.ClientConnector;
@@ -214,6 +215,8 @@ public class ClientQuicheConnection extends QuicheConnection
                 {
                     if (!session.isOpen())
                     {
+                        if (sslContextFactory.isValidatePeerCerts())
+                            validatePeerCertificates();
                         session.open();
                         if (LOG.isDebugEnabled())
                             LOG.debug("opened {}", session);
@@ -232,6 +235,18 @@ public class ClientQuicheConnection extends QuicheConnection
                 LOG.debug("receive failure on {}", this, x);
             buffer.release();
             fail(ErrorCode.INTERNAL_ERROR.code(), "receive_failure", x);
+        }
+    }
+
+    private void validatePeerCertificates() throws IOException
+    {
+        try
+        {
+            sslContextFactory.checkPeerCerts(session.getPeerCertificates());
+        }
+        catch (Throwable x)
+        {
+            throw (IOException)new SSLHandshakeException("invalid_peer_certificates").initCause(x);
         }
     }
 

@@ -44,6 +44,7 @@ public class ServerQuicheSession extends QuicheSession implements CyclicTimeouts
 
     private final StreamsProducerTask producer = new StreamsProducerTask();
     private final AtomicLong streamIds = new AtomicLong();
+    private volatile boolean validating;
     private long expireNanoTime = Long.MAX_VALUE;
     private SocketAddress remoteAddress;
 
@@ -107,13 +108,21 @@ public class ServerQuicheSession extends QuicheSession implements CyclicTimeouts
 
             if (isConnectionEstablished())
             {
+                // The validation task opens this session,
+                // and then processes the data that was just fed.
+                if (validating)
+                    return null;
                 if (!isOpen())
                 {
                     if (!validateConnection())
                         return null;
-                    open();
-                    if (LOG.isDebugEnabled())
-                        LOG.debug("opened {}", this);
+                    if (isPeerValidationRequired())
+                    {
+                        // The validation may block, so it must be done by a separate task.
+                        validating = true;
+                        return new PeerValidationTask();
+                    }
+                    openSession();
                 }
                 // Return a task because we want 1 thread per active session.
                 return getProducerTask();
@@ -132,6 +141,18 @@ public class ServerQuicheSession extends QuicheSession implements CyclicTimeouts
             disconnect(frame, x, Promise.Invocable.noop());
             return null;
         }
+    }
+
+    private void openSession()
+    {
+        open();
+        if (LOG.isDebugEnabled())
+            LOG.debug("opened {}", this);
+    }
+
+    private boolean isPeerValidationRequired()
+    {
+        return getConnection().getSslContextFactory().isValidatePeerCerts() && getPeerCertificates() != null;
     }
 
     private boolean validateConnection()
@@ -170,6 +191,35 @@ public class ServerQuicheSession extends QuicheSession implements CyclicTimeouts
     private void notIdle()
     {
         expireNanoTime = CyclicTimeouts.Expirable.calcExpireNanoTime(getIdleTimeout());
+    }
+
+    private class PeerValidationTask extends Invocable.Task.Abstract
+    {
+        private PeerValidationTask()
+        {
+            // May contact, for example, an OCSP responder.
+            super(InvocationType.BLOCKING);
+        }
+
+        @Override
+        public void run()
+        {
+            try
+            {
+                getConnection().getSslContextFactory().checkPeerCerts(getPeerCertificates());
+            }
+            catch (Throwable x)
+            {
+                if (LOG.isDebugEnabled())
+                    LOG.debug("peer validation failure for {}", ServerQuicheSession.this, x);
+                ConnectionCloseFrame frame = new ConnectionCloseFrame(ErrorCode.CONNECTION_REFUSED_ERROR.code(), "invalid_peer_certificates");
+                disconnect(frame, new SSLHandshakeException(frame.getReason()).initCause(x), Promise.Invocable.noop());
+                return;
+            }
+            openSession();
+            validating = false;
+            produce();
+        }
     }
 
     private class StreamsProducerTask extends Invocable.Task.Abstract
